@@ -746,6 +746,32 @@ bool Value::getVec3(double& x, double& y, double& z, double defaultval) const
   return (v[0].getDouble(x) && v[1].getDouble(y) && v[2].getDouble(z));
 }
 
+#ifdef ENABLE_4D
+bool Value::getVec4(double& x, double& y, double& z, double& w) const
+{
+  if (this->type() != Type::VECTOR) return false;
+  const VectorType& v = this->toVector();
+  if (v.size() != 4) return false;
+  return (v[0].getDouble(x) && v[1].getDouble(y) && v[2].getDouble(z) && v[3].getDouble(w));
+}
+
+bool Value::getVec4(double& x, double& y, double& z, double& w, double defaultval) const
+{
+  if (this->type() != Type::VECTOR) return false;
+  const VectorType& v = this->toVector();
+  if (v.size() < 2 || v.size() > 4) return false;
+  double r[4] = {defaultval, defaultval, defaultval, defaultval};
+  for (size_t i = 0; i < v.size(); ++i) {
+    if (!v[i].getDouble(r[i])) return false;
+  }
+  x = r[0];
+  y = r[1];
+  z = r[2];
+  w = r[3];
+  return true;
+}
+#endif
+
 const RangeType& Value::toRange() const
 {
   const RangePtr *val = std::get_if<RangePtr>(&this->value);

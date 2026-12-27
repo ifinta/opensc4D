@@ -378,6 +378,12 @@ public:
   bool getVec2(double& x, double& y, bool ignoreInfinite = false) const;
   bool getVec3(double& x, double& y, double& z) const;
   bool getVec3(double& x, double& y, double& z, double defaultval) const;
+#ifdef ENABLE_4D
+  // Exactly 4 numeric elements.
+  bool getVec4(double& x, double& y, double& z, double& w) const;
+  // 2, 3 or 4 numeric elements; missing trailing components are set to defaultval.
+  bool getVec4(double& x, double& y, double& z, double& w, double defaultval) const;
+#endif
 
   // Common Operators
   operator bool() const = delete;

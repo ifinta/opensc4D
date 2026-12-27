@@ -25,6 +25,9 @@
 #include "geometry/PolySetBuilder.h"
 #include "geometry/linalg.h"
 #include "utils/printutils.h"
+#ifdef ENABLE_4D
+#include "geometry/four/linalg4.h"
+#endif
 
 /*!
    \class CSGTreeEvaluator
@@ -277,6 +280,15 @@ Response CSGTreeEvaluator::visit(State& state, const TransformNode& node)
           "Transformation matrix contains Not-a-Number and/or Infinity - removing object.");
       return Response::PruneTraversal;
     }
+#ifdef ENABLE_4D
+    if (node.is4d &&
+        (four::containsNonFinite(node.matrix4) || !four::isWPreserving(node.matrix4))) {
+      // Keep F5 consistent with GeometryEvaluator (F6): 2D/3D children can't leave w=0.
+      LOG(message_group::Warning,
+          "4D transformation moves 2D/3D objects out of the w=0 hyperplane - removing object.");
+      return Response::PruneTraversal;
+    }
+#endif
     state.setMatrix(state.matrix() * node.matrix);
   }
   if (state.isPostfix()) {

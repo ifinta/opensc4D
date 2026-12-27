@@ -45,9 +45,120 @@
 #include "geometry/linalg.h"
 #include "utils/degree_trig.h"
 #include "utils/printutils.h"
+#ifdef ENABLE_4D
+#include <string>
+
+#include "Feature.h"
+#include "geometry/four/linalg4.h"
+#endif
 using namespace boost::assign;  // bring 'operator+=()' into scope
 
 enum class transform_type_e { SCALE, ROTATE, MIRROR, TRANSLATE, MULTMATRIX };
+
+#ifdef ENABLE_4D
+namespace {
+
+// Overloaded legacy syntax (4-vectors, 5x5 matrices) only switches to 4D when the experimental
+// feature is enabled, so existing scripts keep their exact legacy behaviour (and warnings) otherwise.
+// New syntax without legacy meaning (rotate's plane= / plane lists) is gated with
+// ExperimentalFeatureException::check() instead.
+bool is4dVectorArg(const Value& v)
+{
+  return Feature::Experimental4D.is_enabled() && v.type() == Value::Type::VECTOR &&
+         v.toVector().size() == 4;
+}
+
+bool is5x5MatrixArg(const Value& m)
+{
+  if (!Feature::Experimental4D.is_enabled() || m.type() != Value::Type::VECTOR) return false;
+  const auto& rows = m.toVector();
+  if (rows.size() >= 5) return true;
+  for (const auto& row : rows) {
+    if (row.type() == Value::Type::VECTOR && row.toVector().size() >= 5) return true;
+  }
+  return false;
+}
+
+bool isPlaneList(const Value& a)
+{
+  if (a.type() != Value::Type::VECTOR) return false;
+  const auto& v = a.toVector();
+  return v.size() > 0 && v[0].type() == Value::Type::VECTOR;
+}
+
+bool getPlane(const Value& v, four::RotationPlane& out)
+{
+  if (v.type() != Value::Type::STRING) return false;
+  const auto plane = four::parsePlane(v.toString());
+  if (!plane) return false;
+  out = *plane;
+  return true;
+}
+
+// Handles rotate(a, plane="xw") and rotate([[a1, "xw"], [a2, "yz"], ...]).
+// Returns false if the arguments are not 4D rotate syntax (legacy rotate applies).
+bool rotate4(const ModuleInstantiation *inst, const Parameters& parameters, TransformNode& node)
+{
+  const auto& val_a = parameters["a"];
+  const auto& val_v = parameters["v"];
+  const auto& val_plane = parameters["plane"];
+  const bool plane_given = val_plane.isDefined();
+  if (!plane_given && !isPlaneList(val_a)) return false;
+
+  ExperimentalFeatureException::check(Feature::Experimental4D);
+
+  std::vector<std::pair<double, four::RotationPlane>> rotations;
+  bool ok = true;
+  if (plane_given) {
+    double a = 0.0;
+    four::RotationPlane plane;
+    ok = val_a.getFiniteDouble(a) && getPlane(val_plane, plane);
+    if (ok) rotations.emplace_back(a, plane);
+    else {
+      LOG(message_group::Warning, inst->location(), parameters.documentRoot(),
+          "Unable to convert rotate(a=%1$s, plane=%2$s) parameters: expected a number and a plane "
+          "of two distinct axes from x, y, z, w (e.g. \"xw\")",
+          val_a.toEchoStringNoThrow(), val_plane.toEchoStringNoThrow());
+    }
+  } else {
+    for (const auto& entry : val_a.toVector()) {
+      double a = 0.0;
+      four::RotationPlane plane;
+      const bool entry_ok = entry.type() == Value::Type::VECTOR && entry.toVector().size() == 2 &&
+                            entry.toVector()[0].getFiniteDouble(a) &&
+                            getPlane(entry.toVector()[1], plane);
+      if (!entry_ok) {
+        ok = false;
+        break;
+      }
+      rotations.emplace_back(a, plane);
+    }
+    if (!ok) {
+      LOG(message_group::Warning, inst->location(), parameters.documentRoot(),
+          "Unable to convert rotate(%1$s): expected a list of [angle, plane] pairs "
+          "(e.g. [[30, \"xw\"], [45, \"yz\"]])",
+          val_a.toEchoStringNoThrow());
+    }
+  }
+  if (val_v.isDefined()) {
+    LOG(message_group::Warning, inst->location(), parameters.documentRoot(),
+        "When a rotation plane is given, v is ignored rotate(a=%1$s, v=%2$s)",
+        val_a.toEchoStringNoThrow(), val_v.toEchoStringNoThrow());
+  }
+  // On error the node stays the identity, like the legacy rotate().
+  if (ok) node.setMatrix4(four::rotation4(rotations));
+  return true;
+}
+
+}  // namespace
+
+void TransformNode::setMatrix4(const Transform4d& m)
+{
+  this->matrix4 = m;
+  this->is4d = true;
+  this->matrix = four::block3(m);
+}
+#endif  // ENABLE_4D
 
 std::shared_ptr<AbstractNode> builtin_scale(const ModuleInstantiation *inst, Arguments arguments,
                                             const Children& children)
@@ -55,6 +166,26 @@ std::shared_ptr<AbstractNode> builtin_scale(const ModuleInstantiation *inst, Arg
   auto node = std::make_shared<TransformNode>(inst, "scale");
 
   Parameters parameters = Parameters::parse(std::move(arguments), inst->location(), {"v"});
+
+#ifdef ENABLE_4D
+  if (is4dVectorArg(parameters["v"])) {
+    Vector4d s(1, 1, 1, 1);
+    if (!parameters["v"].getVec4(s[0], s[1], s[2], s[3])) {
+      LOG(message_group::Warning, inst->location(), parameters.documentRoot(),
+          "Unable to convert scale(%1$s) parameter to a vec4 of numbers",
+          parameters["v"].toEchoStringNoThrow());
+      return children.instantiate(node);
+    }
+    if (OpenSCAD::rangeCheck && ((s.array() == 0.0).any() || !is_finite(s))) {
+      LOG(message_group::Warning, inst->location(), parameters.documentRoot(), "scale(%1$s)",
+          parameters["v"].toEchoStringNoThrow());
+    }
+    Transform4d m = Transform4d::Identity();
+    m.linear() = s.asDiagonal();
+    node->setMatrix4(m);
+    return children.instantiate(node);
+  }
+#endif
 
   Vector3d scalevec(1, 1, 1);
   if (!parameters["v"].getVec3(scalevec[0], scalevec[1], scalevec[2], 1.0)) {
@@ -84,7 +215,13 @@ std::shared_ptr<AbstractNode> builtin_rotate(const ModuleInstantiation *inst, Ar
 {
   auto node = std::make_shared<TransformNode>(inst, "rotate");
 
+#ifdef ENABLE_4D
+  Parameters parameters =
+    Parameters::parse(std::move(arguments), inst->location(), {"a", "v", "plane"});
+  if (rotate4(inst, parameters, *node)) return children.instantiate(node);
+#else
   Parameters parameters = Parameters::parse(std::move(arguments), inst->location(), {"a", "v"});
+#endif
 
   const auto& val_a = parameters["a"];
   const auto& val_v = parameters["v"];
@@ -174,6 +311,20 @@ std::shared_ptr<AbstractNode> builtin_mirror(const ModuleInstantiation *inst, Ar
 
   Parameters parameters = Parameters::parse(std::move(arguments), inst->location(), {"v"});
 
+#ifdef ENABLE_4D
+  if (is4dVectorArg(parameters["v"])) {
+    Vector4d n(0, 0, 0, 0);
+    if (!parameters["v"].getVec4(n[0], n[1], n[2], n[3])) {
+      LOG(message_group::Warning, inst->location(), parameters.documentRoot(),
+          "Unable to convert mirror(%1$s) parameter to a vec4 of numbers",
+          parameters["v"].toEchoStringNoThrow());
+    } else if (!n.isZero(0.0)) {
+      node->setMatrix4(four::mirror4(n));
+    }
+    return children.instantiate(node);
+  }
+#endif
+
   double x = 1.0, y = 0.0, z = 0.0;
   if (!parameters["v"].getVec3(x, y, z, 0.0)) {
     LOG(message_group::Warning, inst->location(), parameters.documentRoot(),
@@ -210,6 +361,22 @@ std::shared_ptr<AbstractNode> builtin_translate(const ModuleInstantiation *inst,
 
   Parameters parameters = Parameters::parse(std::move(arguments), inst->location(), {"v"});
 
+#ifdef ENABLE_4D
+  if (is4dVectorArg(parameters["v"])) {
+    Vector4d t(0, 0, 0, 0);
+    if (parameters["v"].getVec4(t[0], t[1], t[2], t[3]) && is_finite(t)) {
+      Transform4d m = Transform4d::Identity();
+      m.translation() = t;
+      node->setMatrix4(m);
+    } else {
+      LOG(message_group::Warning, inst->location(), parameters.documentRoot(),
+          "Unable to convert translate(%1$s) parameter to a vec4 of numbers",
+          parameters["v"].toEchoStringNoThrow());
+    }
+    return children.instantiate(node);
+  }
+#endif
+
   Vector3d translatevec(0, 0, 0);
   bool ok = parameters["v"].getVec3(translatevec[0], translatevec[1], translatevec[2], 0.0);
   ok &=
@@ -232,6 +399,26 @@ std::shared_ptr<AbstractNode> builtin_multmatrix(const ModuleInstantiation *inst
 
   Parameters parameters = Parameters::parse(std::move(arguments), inst->location(), {"m"});
 
+#ifdef ENABLE_4D
+  if (is5x5MatrixArg(parameters["m"])) {
+    Matrix5d rawmatrix{Matrix5d::Identity()};
+    const auto& mat = parameters["m"].toVector();
+    for (size_t row_i = 0; row_i < std::min(mat.size(), size_t(5)); ++row_i) {
+      const auto& row = mat[row_i].toVector();
+      for (size_t col_i = 0; col_i < std::min(row.size(), size_t(5)); ++col_i) {
+        row[col_i].getDouble(rawmatrix(row_i, col_i));
+      }
+    }
+    const double w = rawmatrix(4, 4);
+    if (w != 1.0) rawmatrix /= w;
+    Transform4d m;
+    m.matrix() = rawmatrix;
+    m.makeAffine();
+    node->setMatrix4(m);
+    return children.instantiate(node);
+  }
+#endif
+
   if (parameters["m"].type() == Value::Type::VECTOR) {
     Matrix4d rawmatrix{Matrix4d::Identity()};
     const auto& mat = parameters["m"].toVector();
@@ -252,6 +439,25 @@ std::shared_ptr<AbstractNode> builtin_multmatrix(const ModuleInstantiation *inst
 std::string TransformNode::toString() const
 {
   std::ostringstream stream;
+
+#ifdef ENABLE_4D
+  if (this->is4d) {
+    // 5x5 form: geometry cache key, and re-parses (with the 4d feature) to the same transform.
+    const auto& m = this->matrix4.matrix();
+    stream << "multmatrix([";
+    for (int j = 0; j < 5; ++j) {
+      stream << "[";
+      for (int i = 0; i < 5; ++i) {
+        stream << m(j, i);
+        if (i != 4) stream << ", ";
+      }
+      stream << "]";
+      if (j != 4) stream << ", ";
+    }
+    stream << "])";
+    return stream.str();
+  }
+#endif
 
   stream << "multmatrix([";
   for (int j = 0; j < 4; ++j) {

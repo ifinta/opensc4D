@@ -39,6 +39,12 @@ option(INFO "Display build configuration info at end of cmake config" ON)
 option(ENABLE_TESTS "Run testsuite after building." ON)
 option(ENABLE_GUI_TESTS "Compile a special version of the openscad gui with feature for testing." OFF)
 option(EXPERIMENTAL "Enable Experimental Features" OFF)
+option(ENABLE_4D "Enable 4D geometry (opensc4D)" OFF)
+if(ENABLE_4D AND NOT EXPERIMENTAL)
+  # Feature::is_enabled() only honours runtime feature flags when ENABLE_EXPERIMENTAL is defined.
+  message(STATUS "ENABLE_4D requires experimental features: enabling EXPERIMENTAL for this build.")
+  set(EXPERIMENTAL ON)
+endif()
 option(USE_MANIFOLD_TRIANGULATOR "Use Manifold's triangulator instead of CGAL's" ON)
 option(USE_MANIFOLD_MINKOWSKI "Use Manifold's Minkowski instead of CGAL's" OFF)
 option(USE_BUILTIN_MANIFOLD "Use manifold from submodule" ON)
@@ -382,6 +388,9 @@ if(NULLGL)
 endif()
 if(EXPERIMENTAL)
   target_compile_definitions(OpenSCADLibInternal PUBLIC ENABLE_EXPERIMENTAL)
+endif()
+if(ENABLE_4D)
+  target_compile_definitions(OpenSCADLibInternal PUBLIC ENABLE_4D)
 endif()
 if(IDPREFIX)
   target_compile_definitions(OpenSCADLibInternal PUBLIC IDPREFIX)
@@ -1184,6 +1193,13 @@ if(EXPERIMENTAL AND ENABLE_CGAL)
   src/core/RoofNode.cc
   src/geometry/roof_ss.cc
   src/geometry/roof_vd.cc
+)
+endif()
+
+# opensc4D: 4D geometry sources (Phase 1: linear algebra)
+if(ENABLE_4D)
+  list(APPEND CORE_SOURCES
+  src/geometry/four/linalg4.cc
 )
 endif()
 

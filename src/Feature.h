@@ -19,6 +19,9 @@ public:
   static const Feature ExperimentalVectorSwizzle;
   static const Feature ExperimentalDiscretizationByError;
   static const Feature ExperimentalAiFeatures;
+#ifdef ENABLE_4D
+  static const Feature Experimental4D;
+#endif
 #ifdef ENABLE_PYTHON
   static const Feature ExperimentalPythonEngine;
 #endif

@@ -39,6 +39,9 @@ const Feature Feature::ExperimentalDiscretizationByError(
 const Feature Feature::ExperimentalAiFeatures("ai-features",
                                               "Enable AI features (Note: AI integration is under "
                                               "development and does not connect to external APIs yet).");
+#ifdef ENABLE_4D
+const Feature Feature::Experimental4D("4d", "Enable 4D geometry (opensc4D)");
+#endif
 
 #ifdef ENABLE_PYTHON
 const Feature Feature::ExperimentalPythonEngine(

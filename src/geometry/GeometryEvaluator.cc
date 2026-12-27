@@ -55,6 +55,9 @@
 #ifdef ENABLE_MANIFOLD
 #include "geometry/manifold/manifoldutils.h"
 #endif
+#ifdef ENABLE_4D
+#include "geometry/four/linalg4.h"
+#endif
 
 #include <vector>
 
@@ -743,10 +746,21 @@ Response GeometryEvaluator::visit(State& state, const TransformNode& node)
   if (state.isPostfix()) {
     std::shared_ptr<const Geometry> geom;
     if (!isSmartCached(node)) {
-      if (matrix_contains_infinity(node.matrix) || matrix_contains_nan(node.matrix)) {
+      if (matrix_contains_infinity(node.matrix) || matrix_contains_nan(node.matrix)
+#ifdef ENABLE_4D
+          || (node.is4d && four::containsNonFinite(node.matrix4))
+#endif
+      ) {
         // due to the way parse/eval works we can't currently distinguish between NaN and Inf
         LOG(message_group::Warning, node.modinst->location(), this->tree.getDocumentPath(),
             "Transformation matrix contains Not-a-Number and/or Infinity - removing object.");
+#ifdef ENABLE_4D
+      } else if (node.is4d && !four::isWPreserving(node.matrix4)) {
+        // 2D/3D children live in the w=0 hyperplane; this transform would move them out of it.
+        // (Real 4D children arrive with the slice-first evaluator in Phase 2.)
+        LOG(message_group::Warning, node.modinst->location(), this->tree.getDocumentPath(),
+            "4D transformation moves 2D/3D objects out of the w=0 hyperplane - removing object.");
+#endif
       } else {
         // First union all children
         ResultObject res = applyToChildren(node, OpenSCADOperator::UNION);
