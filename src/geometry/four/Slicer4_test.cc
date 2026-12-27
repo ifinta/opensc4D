@@ -1,0 +1,546 @@
+/*
+ *  opensc4D - unit tests for Phase 2 (PolySet4, Slicer4, PlaneCut4, SliceEvaluator)
+ *
+ *  This program is free software; you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation; either version 2 of the License, or
+ *  (at your option) any later version.
+ */
+
+// The test glob picks up this file in every build, so it is compiled only with ENABLE_4D.
+#ifdef ENABLE_4D
+
+#include "geometry/four/Slicer4.h"
+
+#include <algorithm>
+#include <array>
+#include <catch2/catch_all.hpp>
+#include <cmath>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <random>
+#include <string>
+#include <vector>
+
+#include "Feature.h"
+#include "core/BuiltinContext.h"
+#include "core/Builtins.h"
+#include "core/Context.h"
+#include "core/EvaluationSession.h"
+#include "core/Node4.h"
+#include "core/SourceFile.h"
+#include "core/Tree.h"
+#include "geometry/ClipperUtils.h"
+#include "geometry/GeometryEvaluator.h"
+#include "geometry/Polygon2d.h"
+#include "geometry/four/Dim4Analyzer.h"
+#include "geometry/four/PlaneCut4.h"
+#include "geometry/four/PolySet4.h"
+#include "geometry/four/SliceEvaluator.h"
+#include "geometry/four/linalg4.h"
+#include "glview/RenderSettings.h"
+#include "openscad.h"
+#include "utils/printutils.h"
+#ifdef ENABLE_MANIFOLD
+#include "geometry/manifold/ManifoldGeometry.h"
+#include "geometry/manifold/manifoldutils.h"
+#endif
+
+namespace {
+
+constexpr double kBBoxTol = 1e-9;
+constexpr double kVolTol = 1e-6;
+
+struct FeatureGuard {
+  const Feature& feature;
+  bool previous;
+  FeatureGuard(const Feature& f, bool enable) : feature(f), previous(f.is_enabled())
+  {
+    const_cast<Feature&>(feature).enable(enable);
+  }
+  ~FeatureGuard() { const_cast<Feature&>(feature).enable(previous); }
+};
+
+struct MessageCapture {
+  std::vector<std::string> messages;
+  MessageCapture() { set_output_handler(&MessageCapture::handle, nullptr, this); }
+  ~MessageCapture() { set_output_handler(nullptr, nullptr, nullptr); }
+  static void handle(const Message& msg, void *userdata)
+  {
+    static_cast<MessageCapture *>(userdata)->messages.push_back(msg.str());
+  }
+  bool contains(const std::string& needle) const
+  {
+    return std::any_of(messages.begin(), messages.end(),
+                       [&](const std::string& m) { return m.find(needle) != std::string::npos; });
+  }
+};
+
+struct EvalContext {
+  std::unique_ptr<SourceFile> file;
+  std::shared_ptr<const FileContext> file_context;
+  std::shared_ptr<AbstractNode> root;
+  std::unique_ptr<Tree> tree;
+  std::unique_ptr<GeometryEvaluator> geom_eval;
+};
+
+EvalContext parseScad(const std::string& code)
+{
+  static const bool builtins_initialized = [] {
+    Builtins::initialize();
+    return true;
+  }();
+  (void)builtins_initialized;
+
+  EvalContext ctx;
+  SourceFile *file = nullptr;
+  REQUIRE(parse(file, code, "slicer4_test.scad", "slicer4_test.scad", false));
+  REQUIRE(file != nullptr);
+  ctx.file.reset(file);
+
+  AbstractNode::resetIndexCounter();
+  EvaluationSession session{"."};
+  ContextHandle<BuiltinContext> builtin_context{Context::create<BuiltinContext>(&session)};
+  ctx.root = ctx.file->instantiate(*builtin_context, &ctx.file_context);
+  REQUIRE(ctx.root != nullptr);
+  ctx.tree = std::make_unique<Tree>(ctx.root, ".");
+  ctx.geom_eval = std::make_unique<GeometryEvaluator>(*ctx.tree);
+  return ctx;
+}
+
+double volume3D(const std::shared_ptr<const Geometry>& geom)
+{
+  REQUIRE(geom != nullptr);
+  REQUIRE_FALSE(geom->isEmpty());
+#ifdef ENABLE_MANIFOLD
+  auto mani = ManifoldUtils::createManifoldFromGeometry(geom);
+  REQUIRE(mani != nullptr);
+  CHECK(mani->getManifold().Status() == manifold::Manifold::Error::NoError);
+  return mani->getManifold().Volume();
+#else
+  FAIL("Manifold required for exact volume check in test");
+  return 0.0;
+#endif
+}
+
+void checkBBox(const BoundingBox& actual, const Vector3d& expected_min, const Vector3d& expected_max,
+               double tol = kBBoxTol)
+{
+  REQUIRE_FALSE(actual.isEmpty());
+  INFO("actual min: " << actual.min().transpose() << " expected: " << expected_min.transpose());
+  INFO("actual max: " << actual.max().transpose() << " expected: " << expected_max.transpose());
+  CHECK((actual.min() - expected_min).cwiseAbs().maxCoeff() <= tol);
+  CHECK((actual.max() - expected_max).cwiseAbs().maxCoeff() <= tol);
+}
+
+double symmetricDiffArea(const std::shared_ptr<const Polygon2d>& a,
+                         const std::shared_ptr<const Polygon2d>& b)
+{
+  REQUIRE(a != nullptr);
+  REQUIRE(b != nullptr);
+  auto d1 = ClipperUtils::apply({a, b}, Clipper2Lib::ClipType::Difference);
+  auto d2 = ClipperUtils::apply({b, a}, Clipper2Lib::ClipType::Difference);
+  return (d1 ? d1->area() : 0.0) + (d2 ? d2->area() : 0.0);
+}
+
+Vector4d randomUnit4(std::mt19937& rng)
+{
+  std::normal_distribution<double> nd(0.0, 1.0);
+  Vector4d v;
+  do {
+    v = Vector4d(nd(rng), nd(rng), nd(rng), nd(rng));
+  } while (v.norm() < 1e-3);
+  return v.normalized();
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------------------------------------
+// linalg4 Phase 2 helpers
+// ---------------------------------------------------------------------------------------------
+
+TEST_CASE("cross4 and parseHyperplane4", "[4d][linalg4]")
+{
+  CHECK((four::cross4(Vector4d::UnitX(), Vector4d::UnitY(), Vector4d::UnitZ()) - Vector4d::UnitW())
+          .cwiseAbs()
+          .maxCoeff() <= 1e-12);
+
+  // Orthogonality to all three inputs
+  const Vector4d u1(1, 2, -1, 0.5), u2(0, -1, 3, 2), u3(2, 0, 1, -1);
+  const Vector4d n = four::cross4(u1, u2, u3);
+  CHECK(n.dot(u1) == Catch::Approx(0.0).margin(1e-12));
+  CHECK(n.dot(u2) == Catch::Approx(0.0).margin(1e-12));
+  CHECK(n.dot(u3) == Catch::Approx(0.0).margin(1e-12));
+
+  // parseHyperplane4 normalizes and rejects invalid specs
+  const auto hp = four::parseHyperplane4(" 0, 0 , 0, 2, 3 ");
+  REQUIRE(hp.has_value());
+  CHECK((hp->n - Vector4d::UnitW()).cwiseAbs().maxCoeff() <= 1e-12);
+  CHECK(hp->d == Catch::Approx(1.5).margin(1e-12));
+
+  for (const char *bad :
+       {"", "0,0,0,0,1", "1,2,3,4", "1,2,3,4,5,6", "1,2,3,4,nan", "1,2,3,4,1x", "1,2,,4,5"}) {
+    INFO("spec = '" << bad << "'");
+    CHECK_FALSE(four::parseHyperplane4(bad).has_value());
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// PolySet4 tesseract topology & hypervolume
+// ---------------------------------------------------------------------------------------------
+
+TEST_CASE("PolySet4 tesseract is a closed oriented 48-tet 3-manifold", "[4d][PolySet4]")
+{
+  auto ps4 = PolySet4::createTesseract(Vector4d(-1, -1, -1, -1), Vector4d(1, 1, 1, 1));
+  REQUIRE(ps4 != nullptr);
+  CHECK(ps4->getDimension() == 4u);
+  CHECK(ps4->vertices.size() == 16u);
+  CHECK(ps4->tets.size() == 48u);
+  CHECK(ps4->volume4() == Catch::Approx(16.0).margin(1e-12));
+
+  // Every triangular 2-ridge must appear in exactly 2 tets with opposite induced orientations.
+  // For an oriented tet (v0, v1, v2, v3), its 4 oriented boundary faces are:
+  //   (v1, v2, v3), (v0, v3, v2), (v0, v1, v3), (v0, v2, v1)
+  auto canonicalTri = [](int a, int b, int c) {
+    // Returns (sorted triple, parity relative to sorted order: +1 even, -1 odd)
+    std::array<int, 3> s{a, b, c};
+    int parity = 1;
+    if (s[0] > s[1]) {
+      std::swap(s[0], s[1]);
+      parity = -parity;
+    }
+    if (s[1] > s[2]) {
+      std::swap(s[1], s[2]);
+      parity = -parity;
+    }
+    if (s[0] > s[1]) {
+      std::swap(s[0], s[1]);
+      parity = -parity;
+    }
+    return std::make_pair(s, parity);
+  };
+
+  std::map<std::array<int, 3>, int> count_map;
+  std::map<std::array<int, 3>, int> orient_sum;
+  for (const auto& t : ps4->tets) {
+    const std::array<std::array<int, 3>, 4> faces = {{
+      {t[1], t[2], t[3]},
+      {t[0], t[3], t[2]},
+      {t[0], t[1], t[3]},
+      {t[0], t[2], t[1]},
+    }};
+    for (const auto& f : faces) {
+      const auto [key, parity] = canonicalTri(f[0], f[1], f[2]);
+      count_map[key] += 1;
+      orient_sum[key] += parity;
+    }
+  }
+  CHECK(count_map.size() == 96u);  // 48 * 4 / 2
+  for (const auto& [key, cnt] : count_map) {
+    CHECK(cnt == 2);
+    CHECK(orient_sum[key] == 0);
+  }
+
+  // Mirroring preserves positive 4D volume (tets swap indices 2 & 3).
+  ps4->transform4(four::mirror4(Vector4d(1, 0, 0, 1)));
+  CHECK(ps4->volume4() == Catch::Approx(16.0).margin(1e-12));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Section 6 Analytic Oracles
+// ---------------------------------------------------------------------------------------------
+
+TEST_CASE("Oracle 1 & 2: 30-deg XW-rotated tesseract sliced by H1 (w=0) and H2 (x=0)",
+          "[4d][Slicer4][oracle]")
+{
+  FeatureGuard guard(Feature::Experimental4D, true);
+
+  const double c30 = std::cos(30.0 * M_PI / 180.0);
+  const double half_x = 1.0 / c30;
+  const double expected_vol = 8.0 / c30;
+
+  const auto h1 = *Hyperplane4::make(Vector4d(0, 0, 0, 1), 0.0);
+  const auto h2 = *Hyperplane4::make(Vector4d(1, 0, 0, 0), 0.0);
+
+  const std::vector<std::string> scripts = {
+    "rotate(30, plane=\"xw\") cube([2,2,2,2], center=true);",
+    "rotate(30, plane=\"xw\") w_extrude(2, center=true) cube(2, center=true);",
+    "rotate(30, plane=\"xw\") w_extrude([-1, 1]) cube(2, center=true);",
+  };
+
+  for (const auto& src : scripts) {
+    std::cerr << "[O12] start: " << src << "\n";
+    INFO("script: " << src);
+    auto ctx = parseScad(src);
+    std::cerr << "[O12] parsed\n";
+    four::Dim4Analyzer analyzer;
+    analyzer.analyze(*ctx.root);
+    CHECK(analyzer.is4D(*ctx.root));
+    CHECK_FALSE(analyzer.hasLower(*ctx.root));
+
+    four::SliceEvaluator eval(*ctx.tree, *ctx.geom_eval, analyzer);
+
+    // H1: w = 0 -> frame XYZ
+    auto g1 = eval.evaluateGeometry(*ctx.root, h1);
+    checkBBox(g1->getBoundingBox(), Vector3d(-half_x, -1, -1), Vector3d(half_x, 1, 1));
+    CHECK(volume3D(g1) == Catch::Approx(expected_vol).margin(kVolTol));
+
+    // H2: x = 0 -> frame YZW
+    auto g2 = eval.evaluateGeometry(*ctx.root, h2);
+    checkBBox(g2->getBoundingBox(), Vector3d(-1, -1, -half_x), Vector3d(1, 1, half_x));
+    CHECK(volume3D(g2) == Catch::Approx(expected_vol).margin(kVolTol));
+    std::cerr << "[O12] end iter\n";
+  }
+
+  // Direct PolySet4 slicing matches the analytic prism slicer.
+  auto ps4 = PolySet4::createTesseract(Vector4d(-1, -1, -1, -1), Vector4d(1, 1, 1, 1));
+  const Transform4d M = four::rotation4(30.0, *four::parsePlane("xw"));
+  auto s1 = std::shared_ptr<const Geometry>(four::slicePolySet4(*ps4, M, h1, four::frame(h1)));
+  checkBBox(s1->getBoundingBox(), Vector3d(-half_x, -1, -1), Vector3d(half_x, 1, 1));
+  CHECK(volume3D(s1) == Catch::Approx(expected_vol).margin(kVolTol));
+
+  auto s2 = std::shared_ptr<const Geometry>(four::slicePolySet4(*ps4, M, h2, four::frame(h2)));
+  checkBBox(s2->getBoundingBox(), Vector3d(-1, -1, -half_x), Vector3d(1, 1, half_x));
+  CHECK(volume3D(s2) == Catch::Approx(expected_vol).margin(kVolTol));
+}
+
+TEST_CASE("Oracle 3 & 6: 2D cut H1 ∩ H2, T1/T2 cross-check, and parallel case",
+          "[4d][PlaneCut4][oracle]")
+{
+  FeatureGuard guard(Feature::Experimental4D, true);
+
+  const auto h1 = *Hyperplane4::make(Vector4d(0, 0, 0, 1), 0.0);
+  const auto h2 = *Hyperplane4::make(Vector4d(1, 0, 0, 0), 0.0);
+  const auto f1 = four::frame(h1);
+  const auto f2 = four::frame(h2);
+  const auto cut = four::cutFrame(h1, h2);
+  REQUIRE(cut.has_value());
+
+  auto ctx = parseScad("rotate(30, plane=\"xw\") cube([2,2,2,2], center=true);");
+  four::SliceEvaluator eval(*ctx.tree, *ctx.geom_eval);
+  auto g1 = eval.evaluateGeometry(*ctx.root, h1, f1);
+  auto g2 = eval.evaluateGeometry(*ctx.root, h2, f2);
+
+  auto c1 = four::cutSlice(g1, f1, *cut);
+  auto c2 = four::cutSlice(g2, f2, *cut);
+  REQUIRE(c1 != nullptr);
+  REQUIRE(c2 != nullptr);
+
+  checkBBox(c1->getBoundingBox(), Vector3d(-1, -1, 0), Vector3d(1, 1, 0));
+  CHECK(c1->area() == Catch::Approx(4.0).margin(kVolTol));
+  CHECK(c2->area() == Catch::Approx(4.0).margin(kVolTol));
+  CHECK(symmetricDiffArea(c1, c2) <= 1e-9);
+
+  // Parallel hyperplanes -> nullptr without crash.
+  const auto h1_par = *Hyperplane4::make(Vector4d(0, 0, 0, 1), 0.5);
+  CHECK(four::cutSlice(g1, h1, h1_par) == nullptr);
+
+  // Random non-parallel hyperplane pairs on an asymmetric rotated/translated CSG model.
+  auto csg_ctx = parseScad(
+    "translate([0.2, -0.3, 0.1, 0.15]) rotate([[25, \"xw\"], [18, \"yz\"]])"
+    " difference() { cube([2,2,2,2], center=true); translate([0.4, 0.2, 0.1, -0.2]) cube([1,1,1,1], center=true); }");
+  four::SliceEvaluator csg_eval(*csg_ctx.tree, *csg_ctx.geom_eval);
+  std::mt19937 rng(12345);
+  std::uniform_real_distribution<double> ud(-0.4, 0.4);
+  int checked = 0;
+  for (int i = 0; i < 12; ++i) {
+    const auto rh1 = *Hyperplane4::make(randomUnit4(rng), ud(rng));
+    const auto rh2 = *Hyperplane4::make(randomUnit4(rng), ud(rng));
+    const auto rcut = four::cutFrame(rh1, rh2);
+    if (!rcut) continue;
+    const auto rf1 = four::frame(rh1);
+    const auto rf2 = four::frame(rh2);
+    auto rg1 = csg_eval.evaluateGeometry(*csg_ctx.root, rh1, rf1);
+    auto rg2 = csg_eval.evaluateGeometry(*csg_ctx.root, rh2, rf2);
+    auto rc1 = four::cutSlice(rg1, rf1, *rcut);
+    auto rc2 = four::cutSlice(rg2, rf2, *rcut);
+    REQUIRE(rc1 != nullptr);
+    REQUIRE(rc2 != nullptr);
+    INFO("pair " << i << " area1=" << rc1->area() << " area2=" << rc2->area());
+    CHECK(symmetricDiffArea(rc1, rc2) <= 1e-6);
+    ++checked;
+  }
+  CHECK(checked >= 10);
+}
+
+TEST_CASE("Oracle 4: Push-down hyperplane matching object rotation yields exact 2x2x2 cube",
+          "[4d][Slicer4][oracle]")
+{
+  FeatureGuard guard(Feature::Experimental4D, true);
+
+  const Transform4d R = four::rotation4(30.0, *four::parsePlane("xw"));
+  const auto h = *Hyperplane4::make(R.linear() * Vector4d::UnitW(), 0.0);
+
+  auto ctx = parseScad("rotate(30, plane=\"xw\") cube([2,2,2,2], center=true);");
+  four::SliceEvaluator eval(*ctx.tree, *ctx.geom_eval);
+  auto g = eval.evaluateGeometry(*ctx.root, h);
+  checkBBox(g->getBoundingBox(), Vector3d(-1, -1, -1), Vector3d(1, 1, 1));
+  CHECK(volume3D(g) == Catch::Approx(8.0).margin(kVolTol));
+}
+
+TEST_CASE("Oracle 5: 4D CSG difference, intersection, union, and mirror",
+          "[4d][SliceEvaluator][oracle]")
+{
+  FeatureGuard guard(Feature::Experimental4D, true);
+
+  const auto h = *Hyperplane4::make(Vector4d(0, 0, 0, 1), 0.0);
+
+  auto ctx = parseScad(
+    "difference() {"
+    "  cube([2,2,2,2], center=true);"
+    "  w_extrude(4, center=true) sphere(0.5, $fn=48);"
+    "}");
+  four::SliceEvaluator eval(*ctx.tree, *ctx.geom_eval);
+  auto g = eval.evaluateGeometry(*ctx.root, h);
+  checkBBox(g->getBoundingBox(), Vector3d(-1, -1, -1), Vector3d(1, 1, 1));
+
+  // Compare against the exact tessellated sphere volume used by OpenSCAD.
+  auto s_ctx = parseScad("sphere(0.5, $fn=48);");
+  auto sphere_geom = s_ctx.geom_eval->evaluateGeometry(*s_ctx.root, true);
+  const double expected = 8.0 - volume3D(sphere_geom);
+  CHECK(volume3D(g) == Catch::Approx(expected).margin(kVolTol));
+  // Also close to analytic 8 - (4/3)*pi*0.5^3
+  CHECK(volume3D(g) == Catch::Approx(8.0 - (4.0 / 3.0) * M_PI * 0.125).margin(5e-3));
+
+  // Rotated mirror (det < 0) preserves volume.
+  auto m_ctx = parseScad("mirror([1, 0, 0, 1]) rotate(30, plane=\"xw\") cube([2,2,2,2], center=true);");
+  four::SliceEvaluator m_eval(*m_ctx.tree, *m_ctx.geom_eval);
+  auto mg = m_eval.evaluateGeometry(*m_ctx.root, h);
+  CHECK(volume3D(mg) == Catch::Approx(8.0 / std::cos(30.0 * M_PI / 180.0)).margin(kVolTol));
+
+  // Intersection and union.
+  auto i_ctx = parseScad(
+    "intersection() { cube([2,2,2,2], center=true); translate([1,0,0,0]) cube([2,2,2,2], center=true); }");
+  four::SliceEvaluator i_eval(*i_ctx.tree, *i_ctx.geom_eval);
+  auto ig = i_eval.evaluateGeometry(*i_ctx.root, h);
+  checkBBox(ig->getBoundingBox(), Vector3d(0, -1, -1), Vector3d(1, 1, 1));
+  CHECK(volume3D(ig) == Catch::Approx(4.0).margin(kVolTol));
+
+  // difference() with empty first child evaluates to empty.
+  auto e_ctx = parseScad(
+    "difference() { translate([0,0,0,10]) cube([1,1,1,1], center=true); cube([2,2,2,2], center=true); }");
+  four::SliceEvaluator e_eval(*e_ctx.tree, *e_ctx.geom_eval);
+  auto eg = e_eval.evaluateGeometry(*e_ctx.root, h);
+  CHECK((eg == nullptr || eg->isEmpty()));
+}
+
+TEST_CASE("Oracle 7 & 8: Prism n_w=0 branch and closed-interval boundary rule",
+          "[4d][Slicer4][oracle]")
+{
+  FeatureGuard guard(Feature::Experimental4D, true);
+
+  const std::vector<std::string> scripts = {
+    "cube([2,2,2,2], center=true);",
+    "w_extrude(2, center=true) cube(2, center=true);",
+    "w_extrude([-1, 1]) cube(2, center=true);",
+  };
+
+  const auto hx_03 = *Hyperplane4::make(Vector4d(1, 0, 0, 0), 0.3);
+  const auto hw_p1 = *Hyperplane4::make(Vector4d(0, 0, 0, 1), 1.0);
+  const auto hw_m1 = *Hyperplane4::make(Vector4d(0, 0, 0, 1), -1.0);
+  const auto hx_p1 = *Hyperplane4::make(Vector4d(1, 0, 0, 0), 1.0);
+  const auto hx_m1 = *Hyperplane4::make(Vector4d(1, 0, 0, 0), -1.0);
+  const auto hw_out = *Hyperplane4::make(Vector4d(0, 0, 0, 1), 1.001);
+
+  for (const auto& src : scripts) {
+    INFO("script: " << src);
+    auto ctx = parseScad(src);
+    four::SliceEvaluator eval(*ctx.tree, *ctx.geom_eval);
+
+    for (const auto& hp : {hx_03, hw_p1, hw_m1, hx_p1, hx_m1}) {
+      INFO("hp n=" << hp.n.transpose() << " d=" << hp.d);
+      auto g = eval.evaluateGeometry(*ctx.root, hp);
+      checkBBox(g->getBoundingBox(), Vector3d(-1, -1, -1), Vector3d(1, 1, 1));
+      CHECK(volume3D(g) == Catch::Approx(8.0).margin(kVolTol));
+    }
+
+    auto gout = eval.evaluateGeometry(*ctx.root, hw_out);
+    CHECK((gout == nullptr || gout->isEmpty()));
+  }
+
+  // Same boundary checks on PolySet4 path.
+  std::cerr << "[O7] creating ps4\n";
+  auto ps4 = PolySet4::createTesseract(Vector4d(-1, -1, -1, -1), Vector4d(1, 1, 1, 1));
+  for (const auto& hp : {hx_03, hw_p1, hw_m1, hx_p1, hx_m1}) {
+    std::cerr << "[O7] slicing n=" << hp.n.transpose() << " d=" << hp.d << "\n";
+    INFO("PolySet4 hp n=" << hp.n.transpose() << " d=" << hp.d);
+    auto g = std::shared_ptr<const Geometry>(
+      four::slicePolySet4(*ps4, Transform4d::Identity(), hp, four::frame(hp)));
+    std::cerr << "[O7] sliced facets=" << (g ? g->numFacets() : 0) << "\n";
+    checkBBox(g->getBoundingBox(), Vector3d(-1, -1, -1), Vector3d(1, 1, 1));
+    CHECK(volume3D(g) == Catch::Approx(8.0).margin(kVolTol));
+  }
+  auto gout = std::shared_ptr<const Geometry>(
+    four::slicePolySet4(*ps4, Transform4d::Identity(), hw_out, four::frame(hw_out)));
+  CHECK(gout->isEmpty());
+}
+
+// ---------------------------------------------------------------------------------------------
+// F5 CSG mode & Error handling
+// ---------------------------------------------------------------------------------------------
+
+TEST_CASE("SliceEvaluator CSG mode and error reporting", "[4d][SliceEvaluator]")
+{
+  FeatureGuard guard(Feature::Experimental4D, true);
+  const auto h = *Hyperplane4::make(Vector4d(0, 0, 0, 1), 0.0);
+
+  SECTION("CSG mode builds CSGOperation tree with highlight and background nodes")
+  {
+    auto ctx = parseScad(
+      "difference() {"
+      "  cube([2,2,2,2], center=true);"
+      "  #w_extrude(4, center=true) cube(1, center=true);"
+      "  %translate([3,0,0,0]) cube([1,1,1,1], center=true);"
+      "}");
+    four::SliceEvaluator eval(*ctx.tree, *ctx.geom_eval);
+    auto term = eval.evaluateCSG(*ctx.root, h);
+    REQUIRE(term != nullptr);
+    CHECK_FALSE(term->isEmptySet());
+    CHECK(std::dynamic_pointer_cast<CSGOperation>(term) != nullptr);
+    CHECK(eval.getHighlightNodes().size() == 1u);
+    CHECK(eval.getBackgroundNodes().size() == 1u);
+  }
+
+  SECTION("GeometryEvaluator on 4D node without SliceEvaluator reports explicit error")
+  {
+    MessageCapture cap;
+    auto ctx = parseScad("cube([2,2,2,2], center=true);");
+    auto g = ctx.geom_eval->evaluateGeometry(*ctx.root, true);
+    CHECK(g == nullptr);
+    CHECK(cap.contains("4D object: needs a hyperplane view (GUI 4D mode or --h1)"));
+  }
+
+  SECTION("Unsupported 4D ops and mixed 3D+4D siblings report explicit errors")
+  {
+    for (const char *src : {
+           "hull() { cube([2,2,2,2], center=true); translate([1,0,0,0]) cube([2,2,2,2], center=true); }",
+           "minkowski() { cube([1,1,1,1]); cube([1,1,1,1]); }",
+           "projection() cube([2,2,2,2], center=true);",
+           "resize([1,1,1]) cube([2,2,2,2], center=true);",
+           "offset(1) cube([2,2,2,2], center=true);",
+         }) {
+      INFO("source: " << src);
+      MessageCapture cap;
+      auto ctx = parseScad(src);
+      four::Dim4Analyzer analyzer;
+      analyzer.analyze(*ctx.root);
+      CHECK(analyzer.is4D(*ctx.root));
+      four::SliceEvaluator eval(*ctx.tree, *ctx.geom_eval, analyzer);
+      auto g = eval.evaluateGeometry(*ctx.root, h);
+      CHECK((g == nullptr || g->isEmpty()));
+      CHECK(cap.contains("is not yet supported for 4D objects"));
+    }
+
+    MessageCapture cap;
+    auto mixed = parseScad("union() { cube([2,2,2,2], center=true); cube(1); }");
+    four::Dim4Analyzer analyzer;
+    analyzer.analyze(*mixed.root);
+    CHECK(analyzer.isMixed(*mixed.root));
+    four::SliceEvaluator eval(*mixed.tree, *mixed.geom_eval, analyzer);
+    eval.evaluateGeometry(*mixed.root, h);
+    CHECK(cap.contains("Mixing 2D/3D and 4D objects is not supported"));
+  }
+}
+
+#endif  // ENABLE_4D

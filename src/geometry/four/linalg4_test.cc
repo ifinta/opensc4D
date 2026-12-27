@@ -457,7 +457,9 @@ TEST_CASE("4D rotate syntax produces the expected matrices", "[4d][TransformNode
       const auto t = findTransform(r.root);
       REQUIRE(t != nullptr);
       CHECK_FALSE(t->is4d);
-      CHECK(std::count(t->toString().begin(), t->toString().end(), ',') == 15);  // 4x4
+      const std::string dump = t->toString();
+      CHECK(dump.rfind("multmatrix([[", 0) == 0);
+      CHECK(std::count(dump.begin(), dump.end(), ',') == 15);  // 4x4
     }
   }
   SECTION("invalid plane gives the identity")

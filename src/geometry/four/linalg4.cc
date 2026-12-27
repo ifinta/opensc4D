@@ -9,8 +9,11 @@
 
 #include "geometry/four/linalg4.h"
 
+#include <array>
 #include <cctype>
+#include <cerrno>
 #include <cmath>
+#include <cstdlib>
 #include <optional>
 #include <string>
 #include <utility>
@@ -131,6 +134,50 @@ Transform3d block3(const Transform4d& m)
 bool containsNonFinite(const Transform4d& m)
 {
   return !is_finite(m.matrix());
+}
+
+Vector4d cross4(const Vector4d& u1, const Vector4d& u2, const Vector4d& u3)
+{
+  Eigen::Matrix<double, 3, 4> A;
+  A.row(0) = u1.transpose();
+  A.row(1) = u2.transpose();
+  A.row(2) = u3.transpose();
+
+  auto det3 = [&](int c0, int c1, int c2) {
+    Matrix3d sub;
+    sub.col(0) = A.col(c0);
+    sub.col(1) = A.col(c1);
+    sub.col(2) = A.col(c2);
+    return sub.determinant();
+  };
+
+  return Vector4d(-det3(1, 2, 3), det3(0, 2, 3), -det3(0, 1, 3), det3(0, 1, 2));
+}
+
+std::optional<Hyperplane4> parseHyperplane4(const std::string& spec)
+{
+  std::array<double, 5> vals{};
+  size_t pos = 0;
+  for (size_t i = 0; i < 5; ++i) {
+    const size_t comma = spec.find(',', pos);
+    if (i < 4 && comma == std::string::npos) return std::nullopt;
+    if (i == 4 && comma != std::string::npos) return std::nullopt;
+    size_t start = pos;
+    size_t end = (comma == std::string::npos) ? spec.size() : comma;
+    while (start < end && std::isspace(static_cast<unsigned char>(spec[start]))) ++start;
+    while (end > start && std::isspace(static_cast<unsigned char>(spec[end - 1]))) --end;
+    if (start == end) return std::nullopt;
+    const std::string token = spec.substr(start, end - start);
+    errno = 0;
+    char *endptr = nullptr;
+    const double v = std::strtod(token.c_str(), &endptr);
+    if (errno == ERANGE || endptr != token.c_str() + token.size() || !std::isfinite(v)) {
+      return std::nullopt;
+    }
+    vals[i] = v;
+    pos = (comma == std::string::npos) ? spec.size() : comma + 1;
+  }
+  return Hyperplane4::make(Vector4d(vals[0], vals[1], vals[2], vals[3]), vals[4]);
 }
 
 HyperFrame frame(const Hyperplane4& h)

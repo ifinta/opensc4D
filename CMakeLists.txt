@@ -1196,9 +1196,15 @@ if(EXPERIMENTAL AND ENABLE_CGAL)
 )
 endif()
 
-# opensc4D: 4D geometry sources (Phase 1: linear algebra)
+# opensc4D: 4D geometry sources
 if(ENABLE_4D)
   list(APPEND CORE_SOURCES
+  src/core/Node4.cc
+  src/geometry/four/Dim4Analyzer.cc
+  src/geometry/four/PlaneCut4.cc
+  src/geometry/four/PolySet4.cc
+  src/geometry/four/SliceEvaluator.cc
+  src/geometry/four/Slicer4.cc
   src/geometry/four/linalg4.cc
 )
 endif()

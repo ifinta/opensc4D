@@ -15,6 +15,9 @@ class GeometryList;
 class GeometryVisitor;
 class Polygon2d;
 class PolySet;
+#ifdef ENABLE_4D
+class PolySet4;
+#endif
 #ifdef ENABLE_MANIFOLD
 class ManifoldGeometry;
 #endif
@@ -69,6 +72,10 @@ public:
 #endif
 #ifdef ENABLE_MANIFOLD
   virtual void visit(const ManifoldGeometry& node) = 0;
+#endif
+#ifdef ENABLE_4D
+  // Non-pure default so existing 2D/3D visitors keep compiling unchanged.
+  virtual void visit(const PolySet4& /*node*/) {}
 #endif
   virtual ~GeometryVisitor() = default;
 };

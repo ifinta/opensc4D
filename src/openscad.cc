@@ -123,6 +123,13 @@
 #ifdef ENABLE_PYTHON
 #include "python/python_public.h"
 #endif
+#ifdef ENABLE_4D
+#include "geometry/Polygon2d.h"
+#include "geometry/four/Dim4Analyzer.h"
+#include "geometry/four/PlaneCut4.h"
+#include "geometry/four/SliceEvaluator.h"
+#include "geometry/four/linalg4.h"
+#endif
 
 namespace po = boost::program_options;
 namespace fs = std::filesystem;
@@ -172,6 +179,15 @@ struct AnimateArgs {
   unsigned shard = 1;
 };
 
+#ifdef ENABLE_4D
+enum class View4Mode { None, H1, H2, Cut };
+struct View4Args {
+  View4Mode mode{View4Mode::None};
+  Hyperplane4 h1{Vector4d(0, 0, 0, 1), 0.0};  // default w = 0
+  Hyperplane4 h2{Vector4d(1, 0, 0, 0), 0.0};  // default x = 0
+};
+#endif
+
 struct CommandLine {
   const bool is_stdin;
   const std::string& filename;
@@ -187,6 +203,9 @@ struct CommandLine {
   const AnimateArgs animate;
   const std::vector<std::string> summaryOptions;
   const std::string summaryFile;
+#ifdef ENABLE_4D
+  const View4Args view4;
+#endif
 };
 
 namespace {
@@ -489,8 +508,26 @@ int do_export(const CommandLine& cmd, const RenderVariables& render_variables, F
     with_output(cmd.is_stdout, filename_str,
                 [&root_file, &fpath](std::ostream& stream) { export_param(root_file, fpath, stream); });
   } else if (export_format == FileFormat::TERM) {
-    CSGTreeEvaluator csgRenderer(tree);
-    auto root_raw_term = csgRenderer.buildCSGTree(*root_node);
+    std::shared_ptr<CSGNode> root_raw_term;
+#ifdef ENABLE_4D
+    if (cmd.view4.mode == View4Mode::H1 || cmd.view4.mode == View4Mode::H2) {
+      four::Dim4Analyzer analyzer;
+      analyzer.analyze(*root_node);
+      if (analyzer.is4D(*root_node)) {
+        GeometryEvaluator geomevaluator(tree);
+        four::SliceEvaluator sliceEval(tree, geomevaluator, analyzer);
+        const Hyperplane4& hp = (cmd.view4.mode == View4Mode::H1) ? cmd.view4.h1 : cmd.view4.h2;
+        root_raw_term = sliceEval.evaluateCSG(*root_node, hp);
+      } else {
+        CSGTreeEvaluator csgRenderer(tree);
+        root_raw_term = csgRenderer.buildCSGTree(*root_node);
+      }
+    } else
+#endif
+    {
+      CSGTreeEvaluator csgRenderer(tree);
+      root_raw_term = csgRenderer.buildCSGTree(*root_node);
+    }
     with_output(cmd.is_stdout, filename_str, [root_raw_term](std::ostream& stream) {
       if (!root_raw_term || root_raw_term->isEmptySet()) {
         stream << "No top-level CSG object\n";
@@ -518,8 +555,47 @@ int do_export(const CommandLine& cmd, const RenderVariables& render_variables, F
       // distinguish from CGAL
 
       constexpr bool allownef = true;
+#ifdef ENABLE_4D
+      if (cmd.view4.mode != View4Mode::None) {
+        four::Dim4Analyzer analyzer;
+        analyzer.analyze(*tree.root());
+        if (analyzer.hasLower(*tree.root()) && !analyzer.is4D(*tree.root())) {
+          LOG(message_group::Error, "Current top level object is not a 4D object.");
+          return 1;
+        }
+        four::SliceEvaluator sliceEval(tree, geomevaluator, analyzer);
+        if (cmd.view4.mode == View4Mode::H1) {
+          root_geom = sliceEval.evaluateGeometry(*tree.root(), cmd.view4.h1, allownef);
+        } else if (cmd.view4.mode == View4Mode::H2) {
+          root_geom = sliceEval.evaluateGeometry(*tree.root(), cmd.view4.h2, allownef);
+        } else {
+          const auto cut = four::cutFrame(cmd.view4.h1, cmd.view4.h2);
+          if (!cut) {
+            LOG(message_group::Error, "H1 and H2 are parallel (H1 || H2); cannot compute 2D cut.");
+            return 1;
+          }
+          const auto f1 = four::frame(cmd.view4.h1);
+          auto slice1 = sliceEval.evaluateGeometry(*tree.root(), cmd.view4.h1, f1, /*allownef=*/true);
+          root_geom = four::cutSlice(slice1, f1, *cut);
+          if (!root_geom) root_geom = std::make_shared<Polygon2d>();
+        }
+      } else {
+        root_geom = geomevaluator.evaluateGeometry(*tree.root(), allownef);
+      }
+#else
       root_geom = geomevaluator.evaluateGeometry(*tree.root(), allownef);
-      if (!root_geom) root_geom = std::make_shared<PolySet>(3);
+#endif
+      if (!root_geom) {
+#ifdef ENABLE_4D
+        if (cmd.view4.mode == View4Mode::Cut) {
+          root_geom = std::make_shared<Polygon2d>();
+        } else {
+          root_geom = std::make_shared<PolySet>(3);
+        }
+#else
+        root_geom = std::make_shared<PolySet>(3);
+#endif
+      }
       if (cmd.viewOptions.renderer == RenderType::BACKEND_SPECIFIC && root_geom->getDimension() == 3) {
         if (auto geomlist = std::dynamic_pointer_cast<const GeometryList>(root_geom)) {
           auto flatlist = geomlist->flatten();
@@ -1054,6 +1130,14 @@ int openscad_main(int argc, char **argv)
     ("trust-python", "Trust python")
     ("python-module", po::value<std::string>(), "=module Call pip python module")
 #endif
+#ifdef ENABLE_4D
+    ("h1", po::value<std::string>(),
+      "4D hyperplane H1 as \"nx,ny,nz,nw,d\" (default: \"0,0,0,1,0\")")
+    ("h2", po::value<std::string>(),
+      "4D hyperplane H2 as \"nx,ny,nz,nw,d\" (default: \"1,0,0,0,0\")")
+    ("view4", po::value<std::string>(),
+      "4D view to export: h1 | h2 | cut")
+#endif
     ;
   // clang-format on
 
@@ -1215,6 +1299,54 @@ int openscad_main(int argc, char **argv)
     }
   }
 
+#ifdef ENABLE_4D
+  View4Args view4;
+  if (vm.count("h1") || vm.count("h2") || vm.count("view4")) {
+    if (!Feature::Experimental4D.is_enabled()) {
+      LOG(message_group::Error,
+          "4D hyperplane options (--h1, --h2, --view4) require --enable=4d.");
+      return 1;
+    }
+    if (vm.count("h1")) {
+      const auto spec = vm["h1"].as<std::string>();
+      const auto hp = four::parseHyperplane4(spec);
+      if (!hp) {
+        LOG(message_group::Error,
+            "Invalid --h1 value '%1$s': expected \"nx,ny,nz,nw,d\" with finite non-zero normal.",
+            spec);
+        return 1;
+      }
+      view4.h1 = *hp;
+    }
+    if (vm.count("h2")) {
+      const auto spec = vm["h2"].as<std::string>();
+      const auto hp = four::parseHyperplane4(spec);
+      if (!hp) {
+        LOG(message_group::Error,
+            "Invalid --h2 value '%1$s': expected \"nx,ny,nz,nw,d\" with finite non-zero normal.",
+            spec);
+        return 1;
+      }
+      view4.h2 = *hp;
+    }
+    if (vm.count("view4")) {
+      std::string v = vm["view4"].as<std::string>();
+      boost::algorithm::to_lower(v);
+      if (v == "h1") view4.mode = View4Mode::H1;
+      else if (v == "h2") view4.mode = View4Mode::H2;
+      else if (v == "cut") view4.mode = View4Mode::Cut;
+      else {
+        LOG(message_group::Error, "Invalid --view4 value '%1$s': expected h1, h2, or cut.", v);
+        return 1;
+      }
+    } else if (vm.count("h1")) {
+      view4.mode = View4Mode::H1;
+    } else if (vm.count("h2")) {
+      view4.mode = View4Mode::H2;
+    }
+  }
+#endif
+
   std::string parameterFile;
   if (vm.count("p")) {
     if (!parameterFile.empty()) {
@@ -1316,7 +1448,12 @@ int openscad_main(int argc, char **argv)
                                 animate,
                                 vm.count("summary") ? vm["summary"].as<std::vector<std::string>>()
                                                     : std::vector<std::string>{},
-                                vm.count("summary-file") ? vm["summary-file"].as<std::string>() : ""};
+                                vm.count("summary-file") ? vm["summary-file"].as<std::string>() : ""
+#ifdef ENABLE_4D
+                                ,
+                                view4
+#endif
+          };
           rc |= cmdline(cmd);
         }
       }

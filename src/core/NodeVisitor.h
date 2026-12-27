@@ -27,6 +27,11 @@ class NodeVisitor : public BaseVisitor,
                     public Visitor<class TransformNode>,
                     public Visitor<class ColorNode>,
                     public Visitor<class OffsetNode>
+#ifdef ENABLE_4D
+                    ,
+                    public Visitor<class Leaf4Node>,
+                    public Visitor<class WExtrudeNode>
+#endif
 {
 public:
   NodeVisitor() = default;
@@ -111,6 +116,16 @@ public:
   {
     return visit(state, (const AbstractPolyNode&)node);
   }
+#ifdef ENABLE_4D
+  Response visit(State& state, const Leaf4Node& node) override
+  {
+    return visit(state, (const AbstractNode&)node);
+  }
+  Response visit(State& state, const WExtrudeNode& node) override
+  {
+    return visit(state, (const AbstractNode&)node);
+  }
+#endif
   // Add visit() methods for new visitable subtypes of AbstractNode here
 
 private:

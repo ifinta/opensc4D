@@ -26,6 +26,8 @@
 #include "geometry/linalg.h"
 #include "utils/printutils.h"
 #ifdef ENABLE_4D
+#include "core/Node4.h"
+#include "core/Tree.h"
 #include "geometry/four/linalg4.h"
 #endif
 
@@ -367,3 +369,27 @@ void CSGTreeEvaluator::addToParent(const State& state, const AbstractNode& node)
     this->visitedchildren[state.parent()->index()].push_back(node.shared_from_this());
   }
 }
+
+#ifdef ENABLE_4D
+Response CSGTreeEvaluator::visit(State& state, const Leaf4Node& node)
+{
+  if (state.isPrefix()) {
+    LOG(message_group::Error, node.modinst->location(), this->tree.getDocumentPath(),
+        "4D object: needs a hyperplane view (GUI 4D mode or --h1)");
+    this->stored_term[node.index()] = CSGNode::createEmptySet();
+    addToParent(state, node);
+  }
+  return Response::PruneTraversal;
+}
+
+Response CSGTreeEvaluator::visit(State& state, const WExtrudeNode& node)
+{
+  if (state.isPrefix()) {
+    LOG(message_group::Error, node.modinst->location(), this->tree.getDocumentPath(),
+        "4D object: needs a hyperplane view (GUI 4D mode or --h1)");
+    this->stored_term[node.index()] = CSGNode::createEmptySet();
+    addToParent(state, node);
+  }
+  return Response::PruneTraversal;
+}
+#endif

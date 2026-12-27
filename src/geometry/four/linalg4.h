@@ -102,6 +102,14 @@ Transform3d block3(const Transform4d& m);
 
 bool containsNonFinite(const Transform4d& m);
 
+// Generalized 4D cross product: N.dot(w) == det([u1 u2 u3 w]) for all w in R^4.
+// cross4(e_x, e_y, e_z) == +e_w.
+Vector4d cross4(const Vector4d& u1, const Vector4d& u2, const Vector4d& u3);
+
+// Parses "nx,ny,nz,nw,d" (whitespace trimmed around tokens) into a normalized Hyperplane4.
+// Returns nullopt if the format is invalid, non-finite, or the normal is zero.
+std::optional<Hyperplane4> parseHyperplane4(const std::string& spec);
+
 // Canonical frame of a hyperplane (plan section 2.3):
 // o = d n; E = Gram-Schmidt of the three world axes other than k = argmax|n_k|
 // (ties -> highest index), taken in natural order x<y<z<w, each projected onto n^⊥.

@@ -52,6 +52,10 @@
 #include "utils/calc.h"
 #include "utils/degree_trig.h"
 #include "utils/printutils.h"
+#ifdef ENABLE_4D
+#include "Feature.h"
+#include "core/Node4.h"
+#endif
 
 using namespace boost::assign;  // bring 'operator+=()' into scope
 
@@ -108,6 +112,29 @@ static std::shared_ptr<AbstractNode> builtin_cube(const ModuleInstantiation *ins
   Parameters parameters = Parameters::parse(std::move(arguments), inst->location(), {"size", "center"});
 
   const auto& size = parameters["size"];
+#ifdef ENABLE_4D
+  if (Feature::Experimental4D.is_enabled() && size.type() == Value::Type::VECTOR &&
+      size.toVector().size() == 4) {
+    auto node4 = std::make_shared<Cube4Node>(inst);
+    if (!size.getVec4(node4->x, node4->y, node4->z, node4->w)) {
+      LOG(message_group::Warning, inst->location(), parameters.documentRoot(),
+          "Unable to convert cube(size=%1$s, ...) parameter to a vec4 of numbers",
+          size.toEchoStringNoThrow());
+    } else if (OpenSCAD::rangeCheck) {
+      const bool ok = (node4->x > 0) && (node4->y > 0) && (node4->z > 0) && (node4->w > 0) &&
+                      std::isfinite(node4->x) && std::isfinite(node4->y) &&
+                      std::isfinite(node4->z) && std::isfinite(node4->w);
+      if (!ok) {
+        LOG(message_group::Warning, inst->location(), parameters.documentRoot(), "cube(size=%1$s, ...)",
+            size.toEchoStringNoThrow());
+      }
+    }
+    if (parameters["center"].type() == Value::Type::BOOL) {
+      node4->center = parameters["center"].toBool();
+    }
+    return node4;
+  }
+#endif
   if (size.isDefined()) {
     bool converted = false;
     converted |= size.getDouble(node->x);
@@ -684,6 +711,29 @@ static std::shared_ptr<AbstractNode> builtin_square(const ModuleInstantiation *i
   Parameters parameters = Parameters::parse(std::move(arguments), inst->location(), {"size", "center"});
 
   const auto& size = parameters["size"];
+#ifdef ENABLE_4D
+  if (Feature::Experimental4D.is_enabled() && size.type() == Value::Type::VECTOR &&
+      size.toVector().size() == 4) {
+    auto node4 = std::make_shared<Cube4Node>(inst);
+    if (!size.getVec4(node4->x, node4->y, node4->z, node4->w)) {
+      LOG(message_group::Warning, inst->location(), parameters.documentRoot(),
+          "Unable to convert cube(size=%1$s, ...) parameter to a vec4 of numbers",
+          size.toEchoStringNoThrow());
+    } else if (OpenSCAD::rangeCheck) {
+      const bool ok = (node4->x > 0) && (node4->y > 0) && (node4->z > 0) && (node4->w > 0) &&
+                      std::isfinite(node4->x) && std::isfinite(node4->y) &&
+                      std::isfinite(node4->z) && std::isfinite(node4->w);
+      if (!ok) {
+        LOG(message_group::Warning, inst->location(), parameters.documentRoot(), "cube(size=%1$s, ...)",
+            size.toEchoStringNoThrow());
+      }
+    }
+    if (parameters["center"].type() == Value::Type::BOOL) {
+      node4->center = parameters["center"].toBool();
+    }
+    return node4;
+  }
+#endif
   if (size.isDefined()) {
     bool converted = false;
     converted |= size.getDouble(node->x);

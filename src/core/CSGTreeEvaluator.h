@@ -35,6 +35,10 @@ public:
   Response visit(State& state, const ColorNode& node) override;
   Response visit(State& state, const RenderNode& node) override;
   Response visit(State& state, const CgalAdvNode& node) override;
+#ifdef ENABLE_4D
+  Response visit(State& state, const Leaf4Node& node) override;
+  Response visit(State& state, const WExtrudeNode& node) override;
+#endif
 
   std::shared_ptr<CSGNode> buildCSGTree(const AbstractNode& node);
 

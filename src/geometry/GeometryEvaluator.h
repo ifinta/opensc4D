@@ -47,6 +47,10 @@ public:
   Response visit(State& state, const RenderNode& node) override;
   Response visit(State& state, const TextNode& node) override;
   Response visit(State& state, const OffsetNode& node) override;
+#ifdef ENABLE_4D
+  Response visit(State& state, const Leaf4Node& node) override;
+  Response visit(State& state, const WExtrudeNode& node) override;
+#endif
 
   [[nodiscard]] const Tree& getTree() const { return this->tree; }
 

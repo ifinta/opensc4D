@@ -56,6 +56,7 @@
 #include "geometry/manifold/manifoldutils.h"
 #endif
 #ifdef ENABLE_4D
+#include "core/Node4.h"
 #include "geometry/four/linalg4.h"
 #endif
 
@@ -1066,5 +1067,29 @@ Response GeometryEvaluator::visit(State& state, const RoofNode& node)
     addToParent(state, node, geom);
   }
   return Response::ContinueTraversal;
+}
+#endif
+
+#ifdef ENABLE_4D
+Response GeometryEvaluator::visit(State& state, const Leaf4Node& node)
+{
+  if (state.isPrefix()) {
+    LOG(message_group::Error, node.modinst->location(), this->tree.getDocumentPath(),
+        "4D object: needs a hyperplane view (GUI 4D mode or --h1)");
+    addToParent(state, node, nullptr);
+    node.progress_report();
+  }
+  return Response::PruneTraversal;
+}
+
+Response GeometryEvaluator::visit(State& state, const WExtrudeNode& node)
+{
+  if (state.isPrefix()) {
+    LOG(message_group::Error, node.modinst->location(), this->tree.getDocumentPath(),
+        "4D object: needs a hyperplane view (GUI 4D mode or --h1)");
+    addToParent(state, node, nullptr);
+    node.progress_report();
+  }
+  return Response::PruneTraversal;
 }
 #endif
