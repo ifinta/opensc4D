@@ -1,0 +1,66 @@
+/*
+ *  opensc4D - 4D extension of OpenSCAD
+ *
+ *  This program is free software; you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation; either version 2 of the License, or
+ *  (at your option) any later version.
+ */
+
+#pragma once
+
+#include <QComboBox>
+#include <QDoubleSpinBox>
+#include <QLabel>
+#include <QSlider>
+
+#include "geometry/four/linalg4.h"
+#include "gui/Dock.h"
+
+class HyperplaneDock : public Dock
+{
+  Q_OBJECT
+
+public:
+  EIGEN_MAKE_ALIGNED_OPERATOR_NEW
+
+  explicit HyperplaneDock(QWidget *parent = nullptr);
+  ~HyperplaneDock() override = default;
+
+  [[nodiscard]] Hyperplane4 h1() const { return h1_; }
+  [[nodiscard]] Hyperplane4 h2() const { return h2_; }
+
+  void setHyperplanes(const Hyperplane4& h1, const Hyperplane4& h2, bool emitSignal = false);
+
+signals:
+  void hyperplanesChanged(const Hyperplane4& h1, const Hyperplane4& h2);
+
+private:
+  struct Editor {
+    QDoubleSpinBox *n[4]{nullptr, nullptr, nullptr, nullptr};
+    QDoubleSpinBox *dSpin{nullptr};
+    QSlider *dSlider{nullptr};
+    QDoubleSpinBox *dRange{nullptr};
+    QComboBox *tiltPlane{nullptr};
+    QDoubleSpinBox *tiltAngle{nullptr};
+    QLabel *equationLabel{nullptr};
+  };
+
+  QWidget *buildEditorBox(const QString& title, int which, Editor& ed);
+  void writeEditorFromHyperplane(Editor& ed, const Hyperplane4& h);
+  void syncSliderFromSpin(Editor& ed);
+  void syncSpinFromSlider(int which);
+  void onEditorChanged(int which);
+  void normalizeEditor(int which);
+  void applyPresetAxis(int which, int axisIndex);
+  void applyTiltPreset(int which);
+  void resetDefaults();
+  void updateStatusLabels();
+
+  Hyperplane4 h1_{Vector4d(0, 0, 0, 1), 0.0};
+  Hyperplane4 h2_{Vector4d(1, 0, 0, 0), 0.0};
+  Editor ed1_;
+  Editor ed2_;
+  QLabel *parallelWarning_{nullptr};
+  bool updating_ui_{false};
+};

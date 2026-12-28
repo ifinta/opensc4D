@@ -17,6 +17,7 @@
 
  */
 
+#include <array>
 #include <memory>
 #include <Eigen/Core>
 #include <Eigen/Geometry>
@@ -61,6 +62,10 @@ public:
   void setShowEdges(bool enabled) { this->showedges = enabled; }
   [[nodiscard]] bool showCrosshairs() const { return this->showcrosshairs; }
   void setShowCrosshairs(bool enabled) { this->showcrosshairs = enabled; }
+#ifdef ENABLE_4D
+  void setAxisLabels(const std::array<std::string, 3>& labels) { this->axis_labels_ = labels; }
+  [[nodiscard]] const std::array<std::string, 3>& axisLabels() const { return this->axis_labels_; }
+#endif
 
   virtual bool save(const char *filename) const = 0;
   [[nodiscard]] virtual std::string getRendererInfo() const = 0;
@@ -96,4 +101,7 @@ private:
   void showSmallaxes(const Color4f& col);
   void showScalemarkers(const Color4f& col);
   void decodeMarkerValue(double i, double l, int size_div_sm);
+#ifdef ENABLE_4D
+  std::array<std::string, 3> axis_labels_{"X", "Y", "Z"};
+#endif
 };

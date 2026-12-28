@@ -1431,6 +1431,15 @@ set(GUI_SOURCES
   ${INPUT_DRIVER_SOURCES}
   )
 
+# opensc4D: Phase 3 GUI sources
+if(ENABLE_4D)
+  list(APPEND GUI_SOURCES
+    src/gui/HyperplaneDock.cc
+    src/gui/Slice4Worker.cc
+    src/gui/ViewportGrid.cc
+  )
+endif()
+
 # header-only code
 set(GUI_HEADER_ONLY
   src/gui/AboutDialog.h
@@ -1505,6 +1514,15 @@ set(GUI_HEADERS
     src/gui/ai/ChatInputEdit.h
 )
 
+# opensc4D: Phase 3 GUI headers
+if(ENABLE_4D)
+  list(APPEND GUI_HEADERS
+    src/gui/HyperplaneDock.h
+    src/gui/Slice4Worker.h
+    src/gui/ViewportGrid.h
+  )
+endif()
+
 # To be added in Source for QtCreator to show them in project tree
 set(GUI_UIS
     ${GUI_UIS}
@@ -1578,6 +1596,7 @@ set_source_files_properties(
   src/glview/preview/CSGTreeNormalizer.cc
   src/gui/QGLView.cc
   src/gui/QGLView2.cc
+  src/gui/ViewportGrid.cc
   # spnv.h references Xlib.h
   src/gui/input/SpaceNavInputDriver.cc
   # _USE_MATH_DEFINES should be defined before the first include of cmath,

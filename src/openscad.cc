@@ -136,6 +136,20 @@ namespace fs = std::filesystem;
 
 std::string commandline_commands;
 std::string arg_colorscheme;
+#ifdef ENABLE_4D
+namespace {
+std::optional<Hyperplane4> g_commandline_h1;
+std::optional<Hyperplane4> g_commandline_h2;
+}  // namespace
+const Hyperplane4 *commandline_h1()
+{
+  return g_commandline_h1 ? &*g_commandline_h1 : nullptr;
+}
+const Hyperplane4 *commandline_h2()
+{
+  return g_commandline_h2 ? &*g_commandline_h2 : nullptr;
+}
+#endif
 
 namespace {
 
@@ -182,6 +196,7 @@ struct AnimateArgs {
 #ifdef ENABLE_4D
 enum class View4Mode { None, H1, H2, Cut };
 struct View4Args {
+  EIGEN_MAKE_ALIGNED_OPERATOR_NEW
   View4Mode mode{View4Mode::None};
   Hyperplane4 h1{Vector4d(0, 0, 0, 1), 0.0};  // default w = 0
   Hyperplane4 h2{Vector4d(1, 0, 0, 0), 0.0};  // default x = 0
@@ -1317,6 +1332,7 @@ int openscad_main(int argc, char **argv)
         return 1;
       }
       view4.h1 = *hp;
+      g_commandline_h1 = *hp;
     }
     if (vm.count("h2")) {
       const auto spec = vm["h2"].as<std::string>();
@@ -1328,6 +1344,7 @@ int openscad_main(int argc, char **argv)
         return 1;
       }
       view4.h2 = *hp;
+      g_commandline_h2 = *hp;
     }
     if (vm.count("view4")) {
       std::string v = vm["view4"].as<std::string>();

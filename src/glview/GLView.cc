@@ -478,6 +478,96 @@ void GLView::showSmallaxes(const Color4f& col)
   glColor3f(col.r(), col.g(), col.b());
 
   float d = labelSize * dpi / 2;
+#ifdef ENABLE_4D
+  if (axis_labels_[0] != "X" || axis_labels_[1] != "Y" || axis_labels_[2] != "Z") {
+    auto drawAxisGlyph = [&](double cx, double cy, const std::string& label) {
+      if (label.empty()) return;
+      bool neg = false;
+      std::string sym = label;
+      if (!sym.empty() && sym[0] == '-') {
+        neg = true;
+        sym = sym.substr(1);
+      }
+      double gx = cx;
+      if (neg) {
+        glBegin(GL_LINES);
+        glVertex3d(cx - 2.6 * d, cy, 0);
+        glVertex3d(cx - 1.4 * d, cy, 0);
+        glEnd();
+        gx = cx + 0.5 * d;
+      }
+      glBegin(GL_LINES);
+      if (sym == "X") {
+        glVertex3d(gx - d, cy - d, 0);
+        glVertex3d(gx + d, cy + d, 0);
+        glVertex3d(gx - d, cy + d, 0);
+        glVertex3d(gx + d, cy - d, 0);
+      } else if (sym == "Y") {
+        glVertex3d(gx, cy - d, 0);
+        glVertex3d(gx, cy, 0);
+        glVertex3d(gx - d, cy + d, 0);
+        glVertex3d(gx, cy, 0);
+        glVertex3d(gx + d, cy + d, 0);
+        glVertex3d(gx, cy, 0);
+      } else if (sym == "Z") {
+        glVertex3d(gx - d, cy - d, 0);
+        glVertex3d(gx + d, cy - d, 0);
+        glVertex3d(gx - d, cy + d, 0);
+        glVertex3d(gx + d, cy + d, 0);
+        glVertex3d(gx - d, cy - d, 0);
+        glVertex3d(gx + d, cy + d, 0);
+      } else if (sym == "W") {
+        glVertex3d(gx - 1.2 * d, cy + d, 0);
+        glVertex3d(gx - 0.6 * d, cy - d, 0);
+        glVertex3d(gx - 0.6 * d, cy - d, 0);
+        glVertex3d(gx, cy + 0.1 * d, 0);
+        glVertex3d(gx, cy + 0.1 * d, 0);
+        glVertex3d(gx + 0.6 * d, cy - d, 0);
+        glVertex3d(gx + 0.6 * d, cy - d, 0);
+        glVertex3d(gx + 1.2 * d, cy + d, 0);
+      } else if (sym == "u") {
+        glVertex3d(gx - 0.8 * d, cy + 0.6 * d, 0);
+        glVertex3d(gx - 0.8 * d, cy - d, 0);
+        glVertex3d(gx - 0.8 * d, cy - d, 0);
+        glVertex3d(gx + 0.8 * d, cy - d, 0);
+        glVertex3d(gx + 0.8 * d, cy - d, 0);
+        glVertex3d(gx + 0.8 * d, cy + 0.6 * d, 0);
+      } else if (sym == "v") {
+        glVertex3d(gx - 0.8 * d, cy + 0.6 * d, 0);
+        glVertex3d(gx, cy - d, 0);
+        glVertex3d(gx, cy - d, 0);
+        glVertex3d(gx + 0.8 * d, cy + 0.6 * d, 0);
+      } else if (sym == "t") {
+        glVertex3d(gx, cy - d, 0);
+        glVertex3d(gx, cy + d, 0);
+        glVertex3d(gx - 0.8 * d, cy + 0.3 * d, 0);
+        glVertex3d(gx + 0.8 * d, cy + 0.3 * d, 0);
+      } else {
+        glEnd();
+        const float font_size = static_cast<float>(labelSize * dpi);
+        bool pen = false;
+        hershey::DrawTextHershey(label, static_cast<float>(cx), static_cast<float>(cy - d),
+                                 hershey::TextAlign::kCenter, font_size,
+                                 [&](bool pen_down, float x, float y) {
+                                   if (!pen_down) {
+                                     if (pen) glEnd();
+                                     glBegin(GL_LINE_STRIP);
+                                     pen = true;
+                                   }
+                                   glVertex3d(x, y, 0);
+                                 });
+        if (pen) glEnd();
+        return;
+      }
+      glEnd();
+    };
+
+    drawAxisGlyph(xlabel_x, xlabel_y, axis_labels_[0]);
+    drawAxisGlyph(ylabel_x, ylabel_y, axis_labels_[1]);
+    drawAxisGlyph(zlabel_x, zlabel_y, axis_labels_[2]);
+    return;
+  }
+#endif
   glBegin(GL_LINES);
   // X Label
   glVertex3d(xlabel_x - d, xlabel_y - d, 0);

@@ -52,6 +52,14 @@ class Preferences;
 class ProgressWidget;
 class ThrownTogetherRenderer;
 class AIDock;
+#ifdef ENABLE_4D
+class HyperplaneDock;
+class Polygon2d;
+class Slice4Worker;
+class ViewportGrid;
+struct Hyperplane4;
+#include "geometry/four/Dim4Analyzer.h"
+#endif
 
 #include "RenderStatistic.h"
 #include "core/Tree.h"
@@ -102,6 +110,18 @@ public:
   EditorInterface *activeEditor = nullptr;
   TabManager *tabManager;
   AIDock *aiDock;
+#ifdef ENABLE_4D
+  HyperplaneDock *hyperplaneDock{nullptr};
+  ViewportGrid *viewportGrid{nullptr};
+  std::shared_ptr<const Geometry> rootGeom2;
+  std::shared_ptr<const Polygon2d> rootCutPoly;
+  std::shared_ptr<Renderer> geomRenderer2;
+  std::shared_ptr<Renderer> cutRenderer3;
+#ifdef ENABLE_OPENCSG
+  std::shared_ptr<Renderer> previewRenderer2;
+#endif
+  std::shared_ptr<Renderer> thrownTogetherRenderer2;
+#endif
 
   std::shared_ptr<const Geometry> rootGeom;
   std::shared_ptr<Renderer> geomRenderer;
@@ -127,6 +147,9 @@ public:
 private:
   QLabel versionLabel;
   QLabel backend3DLabel;
+#ifdef ENABLE_4D
+  QLabel hyperplaneStatusLabel;
+#endif
 
   RubberBandManager rubberBandManager;
 
@@ -159,6 +182,16 @@ private:
   void restoreToolBarVisibility();
   void openRemainingFiles(const QStringList& filenames);
   void setupAIDock();
+#ifdef ENABLE_4D
+  void setupHyperplaneDock();
+  void set4DViewMode(bool active);
+  void update4DStatus(const Hyperplane4& h1, const Hyperplane4& h2);
+  void compileCSG4D(bool verboseLogs = true);
+  void releaseAllRenderers();
+  void forEachView(const std::function<void(QGLView *)>& fn);
+  void forEach3DView(const std::function<void(QGLView *)>& fn);
+  std::shared_ptr<const Geometry> getExportGeometry(unsigned int dim) const;
+#endif
 
 protected:
   void closeEvent(QCloseEvent *event) override;
@@ -317,6 +350,15 @@ private slots:
   void onParametersDockVisibilityChanged(bool isVisible);
 
   void onAIDockVisibilityChanged(bool isVisible);
+#ifdef ENABLE_4D
+  void onHyperplaneDockVisibilityChanged(bool isVisible);
+  void onHyperplanesChanged(const Hyperplane4& h1, const Hyperplane4& h2);
+  void refresh4DPreview();
+  void onSlice4WorkerAboutToStart();
+  void actionSlice4RenderDone(const std::shared_ptr<const Geometry>& g1,
+                              const std::shared_ptr<const Geometry>& g2,
+                              const std::shared_ptr<const Polygon2d>& poly2d);
+#endif
   void onExperimentalChanged();
 
   void onColorListColorSelected(const QString&);
@@ -463,6 +505,14 @@ private:
   bool procevents{false};
   ProgressWidget *progresswidget{nullptr};
   GeometryWorker *geometryWorker;
+#ifdef ENABLE_4D
+  Slice4Worker *slice4Worker{nullptr};
+  QTimer *preview4dDebounceTimer{nullptr};
+  four::Dim4Analyzer dim4Analyzer;
+  bool is4DModeActive{false};
+  bool hyperplaneDockAutoShown{false};
+  bool slice4FullRenderPending{false};
+#endif
   QMutex consolemutex;
   EditorInterface *renderedEditor;  // stores pointer to editor which has been most recently rendered
   time_t includesMTime{0};          // latest include mod time

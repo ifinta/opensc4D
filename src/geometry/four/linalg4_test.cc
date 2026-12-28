@@ -79,6 +79,8 @@ struct FeatureGuard {
 };
 
 struct ScadResult {
+  // Declared first so reverse-order destruction frees file_context before session.
+  std::unique_ptr<EvaluationSession> session;
   std::unique_ptr<SourceFile> file;
   std::shared_ptr<const FileContext> file_context;
   std::shared_ptr<AbstractNode> root;
@@ -98,8 +100,8 @@ ScadResult instantiateScad(const std::string& code)
   REQUIRE(file != nullptr);
   result.file.reset(file);
 
-  EvaluationSession session{"."};
-  ContextHandle<BuiltinContext> builtin_context{Context::create<BuiltinContext>(&session)};
+  result.session = std::make_unique<EvaluationSession>(".");
+  ContextHandle<BuiltinContext> builtin_context{Context::create<BuiltinContext>(result.session.get())};
   result.root = result.file->instantiate(*builtin_context, &result.file_context);
   return result;
 }

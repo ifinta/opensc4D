@@ -34,6 +34,7 @@ namespace four {
 class SliceEvaluator : public NodeVisitor
 {
 public:
+  EIGEN_MAKE_ALIGNED_OPERATOR_NEW
   SliceEvaluator(const Tree& tree, GeometryEvaluator& geomEvaluator, const Dim4Analyzer& analyzer);
   SliceEvaluator(const Tree& tree, GeometryEvaluator& geomEvaluator);
 

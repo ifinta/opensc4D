@@ -170,6 +170,15 @@
 #include "core/CSGTreeEvaluator.h"
 #include "glview/preview/OpenCSGRenderer.h"
 #endif
+#ifdef ENABLE_4D
+#include "geometry/Polygon2d.h"
+#include "geometry/four/PlaneCut4.h"
+#include "geometry/four/SliceEvaluator.h"
+#include "geometry/four/linalg4.h"
+#include "gui/HyperplaneDock.h"
+#include "gui/Slice4Worker.h"
+#include "gui/ViewportGrid.h"
+#endif
 #ifdef OPENSCAD_UPDATER
 #include "gui/AutoUpdater.h"
 #endif
@@ -256,6 +265,23 @@ void removeExportActions(QToolBar *toolbar, QAction *action)
   }
 }
 
+std::shared_ptr<Renderer> makeGeomRenderer(const std::shared_ptr<const Geometry>& geom)
+{
+  if (!geom) return nullptr;
+#if defined(USE_POLYSET_FOR_CGAL)
+  return std::make_shared<PolySetRenderer>(geom);
+#else
+  // Choose PolySetRenderer for PolySet and Polygon2d, and for Manifold since we
+  // know that all geometries are convertible to PolySet.
+  if (RenderSettings::inst()->backend3D == RenderBackend3D::ManifoldBackend ||
+      std::dynamic_pointer_cast<const PolySet>(geom) ||
+      std::dynamic_pointer_cast<const Polygon2d>(geom)) {
+    return std::make_shared<PolySetRenderer>(geom);
+  }
+  return std::make_shared<CGALRenderer>(geom);
+#endif
+}
+
 std::unique_ptr<ExternalToolInterface> createExternalToolService(print_service_t serviceType,
                                                                  const QString& serviceName,
                                                                  FileFormat fileFormat)
@@ -303,6 +329,9 @@ MainWindow::MainWindow(const QStringList& filenames) : rubberBandManager(this)
   setupFontList();
   setupColorList();
   setupAIDock();
+#ifdef ENABLE_4D
+  setupHyperplaneDock();
+#endif
   setupDocks();
 
   setup3DView();
@@ -319,43 +348,50 @@ MainWindow::MainWindow(const QStringList& filenames) : rubberBandManager(this)
 
 void MainWindow::setAllMouseViewActions()
 {
-  // Set the mouse actions to those held in the settings.
-  this->qglview->setMouseActions(MouseConfig::MouseAction::LEFT_CLICK,
-                                 MouseConfig::viewActionArrays.at(static_cast<MouseConfig::ViewAction>(
-                                   Settings::Settings::inputMouseLeftClick.value())));
-  this->qglview->setMouseActions(MouseConfig::MouseAction::MIDDLE_CLICK,
-                                 MouseConfig::viewActionArrays.at(static_cast<MouseConfig::ViewAction>(
-                                   Settings::Settings::inputMouseMiddleClick.value())));
-  this->qglview->setMouseActions(MouseConfig::MouseAction::RIGHT_CLICK,
-                                 MouseConfig::viewActionArrays.at(static_cast<MouseConfig::ViewAction>(
-                                   Settings::Settings::inputMouseRightClick.value())));
-  this->qglview->setMouseActions(MouseConfig::MouseAction::SHIFT_LEFT_CLICK,
-                                 MouseConfig::viewActionArrays.at(static_cast<MouseConfig::ViewAction>(
-                                   Settings::Settings::inputMouseShiftLeftClick.value())));
-  this->qglview->setMouseActions(MouseConfig::MouseAction::SHIFT_MIDDLE_CLICK,
-                                 MouseConfig::viewActionArrays.at(static_cast<MouseConfig::ViewAction>(
-                                   Settings::Settings::inputMouseShiftMiddleClick.value())));
-  this->qglview->setMouseActions(MouseConfig::MouseAction::SHIFT_RIGHT_CLICK,
-                                 MouseConfig::viewActionArrays.at(static_cast<MouseConfig::ViewAction>(
-                                   Settings::Settings::inputMouseShiftRightClick.value())));
-  this->qglview->setMouseActions(MouseConfig::MouseAction::CTRL_LEFT_CLICK,
-                                 MouseConfig::viewActionArrays.at(static_cast<MouseConfig::ViewAction>(
-                                   Settings::Settings::inputMouseCtrlLeftClick.value())));
-  this->qglview->setMouseActions(MouseConfig::MouseAction::CTRL_MIDDLE_CLICK,
-                                 MouseConfig::viewActionArrays.at(static_cast<MouseConfig::ViewAction>(
-                                   Settings::Settings::inputMouseCtrlMiddleClick.value())));
-  this->qglview->setMouseActions(MouseConfig::MouseAction::CTRL_RIGHT_CLICK,
-                                 MouseConfig::viewActionArrays.at(static_cast<MouseConfig::ViewAction>(
-                                   Settings::Settings::inputMouseCtrlRightClick.value())));
-  this->qglview->setMouseActions(MouseConfig::MouseAction::CTRL_SHIFT_LEFT_CLICK,
-                                 MouseConfig::viewActionArrays.at(static_cast<MouseConfig::ViewAction>(
-                                   Settings::Settings::inputMouseCtrlShiftLeftClick.value())));
-  this->qglview->setMouseActions(MouseConfig::MouseAction::CTRL_SHIFT_MIDDLE_CLICK,
-                                 MouseConfig::viewActionArrays.at(static_cast<MouseConfig::ViewAction>(
-                                   Settings::Settings::inputMouseCtrlShiftMiddleClick.value())));
-  this->qglview->setMouseActions(MouseConfig::MouseAction::CTRL_SHIFT_RIGHT_CLICK,
-                                 MouseConfig::viewActionArrays.at(static_cast<MouseConfig::ViewAction>(
-                                   Settings::Settings::inputMouseCtrlShiftRightClick.value())));
+  auto apply3D = [](QGLView *v) {
+    v->setMouseActions(MouseConfig::MouseAction::LEFT_CLICK,
+                       MouseConfig::viewActionArrays.at(static_cast<MouseConfig::ViewAction>(
+                         Settings::Settings::inputMouseLeftClick.value())));
+    v->setMouseActions(MouseConfig::MouseAction::MIDDLE_CLICK,
+                       MouseConfig::viewActionArrays.at(static_cast<MouseConfig::ViewAction>(
+                         Settings::Settings::inputMouseMiddleClick.value())));
+    v->setMouseActions(MouseConfig::MouseAction::RIGHT_CLICK,
+                       MouseConfig::viewActionArrays.at(static_cast<MouseConfig::ViewAction>(
+                         Settings::Settings::inputMouseRightClick.value())));
+    v->setMouseActions(MouseConfig::MouseAction::SHIFT_LEFT_CLICK,
+                       MouseConfig::viewActionArrays.at(static_cast<MouseConfig::ViewAction>(
+                         Settings::Settings::inputMouseShiftLeftClick.value())));
+    v->setMouseActions(MouseConfig::MouseAction::SHIFT_MIDDLE_CLICK,
+                       MouseConfig::viewActionArrays.at(static_cast<MouseConfig::ViewAction>(
+                         Settings::Settings::inputMouseShiftMiddleClick.value())));
+    v->setMouseActions(MouseConfig::MouseAction::SHIFT_RIGHT_CLICK,
+                       MouseConfig::viewActionArrays.at(static_cast<MouseConfig::ViewAction>(
+                         Settings::Settings::inputMouseShiftRightClick.value())));
+    v->setMouseActions(MouseConfig::MouseAction::CTRL_LEFT_CLICK,
+                       MouseConfig::viewActionArrays.at(static_cast<MouseConfig::ViewAction>(
+                         Settings::Settings::inputMouseCtrlLeftClick.value())));
+    v->setMouseActions(MouseConfig::MouseAction::CTRL_MIDDLE_CLICK,
+                       MouseConfig::viewActionArrays.at(static_cast<MouseConfig::ViewAction>(
+                         Settings::Settings::inputMouseCtrlMiddleClick.value())));
+    v->setMouseActions(MouseConfig::MouseAction::CTRL_RIGHT_CLICK,
+                       MouseConfig::viewActionArrays.at(static_cast<MouseConfig::ViewAction>(
+                         Settings::Settings::inputMouseCtrlRightClick.value())));
+    v->setMouseActions(MouseConfig::MouseAction::CTRL_SHIFT_LEFT_CLICK,
+                       MouseConfig::viewActionArrays.at(static_cast<MouseConfig::ViewAction>(
+                         Settings::Settings::inputMouseCtrlShiftLeftClick.value())));
+    v->setMouseActions(MouseConfig::MouseAction::CTRL_SHIFT_MIDDLE_CLICK,
+                       MouseConfig::viewActionArrays.at(static_cast<MouseConfig::ViewAction>(
+                         Settings::Settings::inputMouseCtrlShiftMiddleClick.value())));
+    v->setMouseActions(MouseConfig::MouseAction::CTRL_SHIFT_RIGHT_CLICK,
+                       MouseConfig::viewActionArrays.at(static_cast<MouseConfig::ViewAction>(
+                         Settings::Settings::inputMouseCtrlShiftRightClick.value())));
+  };
+#ifdef ENABLE_4D
+  forEach3DView(apply3D);
+  if (this->viewportGrid) this->viewportGrid->apply2DMouseActionsToView3();
+#else
+  apply3D(this->qglview);
+#endif
 }
 
 void MainWindow::onNavigationOpenContextMenu()
@@ -560,6 +596,11 @@ void MainWindow::updateUndockMode(bool undockMode)
     colorListDock->setFeatures(colorListDock->features() | QDockWidget::DockWidgetFloatable);
     viewportControlDock->setFeatures(viewportControlDock->features() | QDockWidget::DockWidgetFloatable);
     aiDock->setFeatures(aiDock->features() | QDockWidget::DockWidgetFloatable);
+#ifdef ENABLE_4D
+    if (hyperplaneDock) {
+      hyperplaneDock->setFeatures(hyperplaneDock->features() | QDockWidget::DockWidgetFloatable);
+    }
+#endif
   } else {
     if (editorDock->isFloating()) {
       editorDock->setFloating(false);
@@ -606,6 +647,14 @@ void MainWindow::updateUndockMode(bool undockMode)
       aiDock->setFloating(false);
     }
     aiDock->setFeatures(aiDock->features() & ~QDockWidget::DockWidgetFloatable);
+#ifdef ENABLE_4D
+    if (hyperplaneDock) {
+      if (hyperplaneDock->isFloating()) {
+        hyperplaneDock->setFloating(false);
+      }
+      hyperplaneDock->setFeatures(hyperplaneDock->features() & ~QDockWidget::DockWidgetFloatable);
+    }
+#endif
   }
 }
 
@@ -631,6 +680,9 @@ MainWindow::~MainWindow()
   }
 
   delete this->geometryWorker;
+#ifdef ENABLE_4D
+  delete this->slice4Worker;
+#endif
 }
 
 void MainWindow::closeEvent(QCloseEvent *event)
@@ -995,6 +1047,11 @@ void MainWindow::instantiateRoot()
   // Invalidate renderers before we kill the CSG tree. Renderers own vertex
   // buffers and delete them from their destructors, so drop them with our own
   // GL context current.
+#ifdef ENABLE_4D
+  releaseAllRenderers();
+  this->rootGeom2.reset();
+  this->rootCutPoly.reset();
+#else
   this->qglview->withCurrentContext([this]() {
     this->qglview->setRenderer(nullptr);
 #ifdef ENABLE_OPENCSG
@@ -1002,6 +1059,7 @@ void MainWindow::instantiateRoot()
 #endif
     this->thrownTogetherRenderer = nullptr;
   });
+#endif
 
   // Remove previous CSG tree
   this->absoluteRootNode.reset();
@@ -1055,8 +1113,26 @@ void MainWindow::instantiateRoot()
       // FIXME: Consider giving away ownership of root_node to the Tree, or use reference counted
       // pointers
       this->tree.setRoot(this->rootNode);
+#ifdef ENABLE_4D
+      if (Feature::Experimental4D.is_enabled()) {
+        this->dim4Analyzer.analyze(*this->rootNode);
+        set4DViewMode(this->dim4Analyzer.is4D(*this->rootNode));
+      } else {
+        set4DViewMode(false);
+      }
+#endif
     }
+#ifdef ENABLE_4D
+    else {
+      set4DViewMode(false);
+    }
+#endif
   }
+#ifdef ENABLE_4D
+  else {
+    set4DViewMode(false);
+  }
+#endif
 
   if (!this->rootNode) {
     if (parser_error_pos < 0) {
@@ -1075,6 +1151,12 @@ void MainWindow::instantiateRoot()
  */
 void MainWindow::compileCSG()
 {
+#ifdef ENABLE_4D
+  if (this->is4DModeActive && this->rootNode) {
+    compileCSG4D(true);
+    return;
+  }
+#endif
   OpenSCAD::hardwarnings = GlobalPreferences::inst()->getValue("advanced/enableHardwarnings").toBool();
   try {
     assert(this->rootNode);
@@ -1889,6 +1971,9 @@ void MainWindow::csgReloadRender()
 
 void MainWindow::prepareCompile(const char *afterCompileSlot, bool procevents, bool preview)
 {
+#ifdef ENABLE_4D
+  if (this->preview4dDebounceTimer) this->preview4dDebounceTimer->stop();
+#endif
   setCurrentOutput();
   autoReloadTimer->stop();
   LOG(" ");
@@ -2028,6 +2113,30 @@ void MainWindow::cgalRender()
     return;
   }
 
+#ifdef ENABLE_4D
+  if (this->is4DModeActive && this->slice4Worker && this->hyperplaneDock) {
+    releaseAllRenderers();
+    rootGeom.reset();
+    rootGeom2.reset();
+    rootCutPoly.reset();
+    rootGeomEditor = renderedEditor;
+
+    LOG("Rendering 4D hyperplane slices using %1$s...",
+        renderBackend3DToString(RenderSettings::inst()->backend3D).c_str());
+
+    this->progresswidget = new ProgressWidget(this);
+    connect(this->progresswidget, &ProgressWidget::requestShow, this, &MainWindow::showProgress);
+
+    if (!isClosing) progress_report_prep(this->rootNode, report_func, this);
+    else return;
+
+    this->slice4FullRenderPending = true;
+    this->slice4Worker->startImmediate(this->tree, this->hyperplaneDock->h1(),
+                                        this->hyperplaneDock->h2(), true);
+    return;
+  }
+#endif
+
   this->qglview->withCurrentContext([this]() {
     this->qglview->setRenderer(nullptr);
     this->geomRenderer = nullptr;
@@ -2068,19 +2177,7 @@ void MainWindow::actionRenderDone(const std::shared_ptr<const Geometry>& root_ge
     LOG("Rendering finished.");
 
     this->rootGeom = root_geom;
-#if defined(USE_POLYSET_FOR_CGAL)
-    this->geomRenderer = std::make_shared<PolySetRenderer>(this->rootGeom);
-#else
-    // Choose PolySetRenderer for PolySet and Polygon2d, and for Manifold since we
-    // know that all geometries are convertible to PolySet.
-    if (RenderSettings::inst()->backend3D == RenderBackend3D::ManifoldBackend ||
-        std::dynamic_pointer_cast<const PolySet>(this->rootGeom) ||
-        std::dynamic_pointer_cast<const Polygon2d>(this->rootGeom)) {
-      this->geomRenderer = std::make_shared<PolySetRenderer>(this->rootGeom);
-    } else {
-      this->geomRenderer = std::make_shared<CGALRenderer>(this->rootGeom);
-    }
-#endif
+    this->geomRenderer = makeGeomRenderer(this->rootGeom);
 
     // Go to CGAL view mode
     viewModeRender();
@@ -2514,6 +2611,25 @@ void MainWindow::on_designCheckValidity_triggered()
 bool MainWindow::canExport(unsigned int dim)
 {
   auto guard = scopedSetCurrentOutput();
+#ifdef ENABLE_4D
+  if (this->is4DModeActive && dim == 2 && this->rootCutPoly) {
+    if (this->renderedEditor && this->renderedEditor != activeEditor) {
+      const QString name = !this->renderedEditor->filepath.isEmpty()
+                             ? QFileInfo(this->renderedEditor->filepath).fileName()
+                             : QString("Untitled");
+      QMessageBox::information(this, "Application",
+                               QString("The last render (F6) was of another tab, \"%1\".\n"
+                                       "Switch to that tab to export it, or render this tab first.")
+                                 .arg(name));
+      return false;
+    }
+    if (this->rootCutPoly->isEmpty()) {
+      LOG(message_group::UI_Error, "Current top level object is empty.");
+      return false;
+    }
+    return true;
+  }
+#endif
   if (!rootGeom || !rootGeomEditor) {
     LOG(message_group::Error, "Nothing to export! Try rendering first (press F6)");
     return false;
@@ -2597,7 +2713,13 @@ void MainWindow::actionExport(unsigned int dim, ExportInfo& exportInfo)
   }
   this->exportPaths[suffix] = exportFilename;
 
-  const bool exportResult = exportFileByName(rootGeom, exportFilename.toStdString(), exportInfo);
+  const std::shared_ptr<const Geometry> geomToExport =
+#ifdef ENABLE_4D
+    getExportGeometry(dim);
+#else
+    rootGeom;
+#endif
+  const bool exportResult = exportFileByName(geomToExport, exportFilename.toStdString(), exportInfo);
 
   if (exportResult) fileExportedMessage(type_name, exportFilename);
 }
@@ -2710,6 +2832,9 @@ void MainWindow::on_designActionFlushCaches_triggered()
   dxf_dim_cache.clear();
   dxf_cross_cache.clear();
   SourceFileCache::instance()->clear();
+#ifdef ENABLE_4D
+  if (this->slice4Worker) this->slice4Worker->clearCache();
+#endif
 
   LOG("Caches Flushed");
 }
@@ -2727,6 +2852,20 @@ void MainWindow::viewModeRender()
   this->qglview->setRenderer(this->geomRenderer);
   this->qglview->updateColorScheme();
   this->qglview->update();
+#ifdef ENABLE_4D
+  if (this->is4DModeActive && this->viewportGrid) {
+    if (auto *v2 = this->viewportGrid->view2()) {
+      v2->setRenderer(this->geomRenderer2);
+      v2->updateColorScheme();
+      v2->update();
+    }
+    if (auto *v3 = this->viewportGrid->view3()) {
+      v3->setRenderer(this->cutRenderer3);
+      v3->updateColorScheme();
+      v3->update();
+    }
+  }
+#endif
 }
 
 /*!
@@ -2747,6 +2886,25 @@ void MainWindow::viewModePreview()
                                                      : this->thrownTogetherRenderer);
     this->qglview->updateColorScheme();
     this->qglview->update();
+#ifdef ENABLE_4D
+    if (this->is4DModeActive && this->viewportGrid) {
+      if (auto *v2 = this->viewportGrid->view2()) {
+        if (v2->hasOpenCSGSupport() || this->qglview->hasOpenCSGSupport()) {
+          v2->setRenderer(this->previewRenderer2 ? this->previewRenderer2
+                                                 : this->thrownTogetherRenderer2);
+        } else {
+          v2->setRenderer(this->thrownTogetherRenderer2);
+        }
+        v2->updateColorScheme();
+        v2->update();
+      }
+      if (auto *v3 = this->viewportGrid->view3()) {
+        v3->setRenderer(this->cutRenderer3);
+        v3->updateColorScheme();
+        v3->update();
+      }
+    }
+#endif
   } else {
     viewModeThrownTogether();
   }
@@ -2776,14 +2934,35 @@ void MainWindow::viewModeThrownTogether()
   this->qglview->setRenderer(this->thrownTogetherRenderer);
   this->qglview->updateColorScheme();
   this->qglview->update();
+#ifdef ENABLE_4D
+  if (this->is4DModeActive && this->viewportGrid) {
+    if (auto *v2 = this->viewportGrid->view2()) {
+      v2->setRenderer(this->thrownTogetherRenderer2);
+      v2->updateColorScheme();
+      v2->update();
+    }
+    if (auto *v3 = this->viewportGrid->view3()) {
+      v3->setRenderer(this->cutRenderer3);
+      v3->updateColorScheme();
+      v3->update();
+    }
+  }
+#endif
 }
 
 void MainWindow::on_viewActionShowEdges_toggled(bool checked)
 {
   QSettingsCached settings;
   settings.setValue("view/showEdges", checked);
+#ifdef ENABLE_4D
+  forEachView([checked](QGLView *v) {
+    v->setShowEdges(checked);
+    v->update();
+  });
+#else
   this->qglview->setShowEdges(checked);
   this->qglview->update();
+#endif
 }
 
 void MainWindow::on_viewActionShowAxes_toggled(bool checked)
@@ -2791,24 +2970,45 @@ void MainWindow::on_viewActionShowAxes_toggled(bool checked)
   QSettingsCached settings;
   settings.setValue("view/showAxes", checked);
   this->viewActionShowScaleProportional->setEnabled(checked);
+#ifdef ENABLE_4D
+  forEachView([checked](QGLView *v) {
+    v->setShowAxes(checked);
+    v->update();
+  });
+#else
   this->qglview->setShowAxes(checked);
   this->qglview->update();
+#endif
 }
 
 void MainWindow::on_viewActionShowCrosshairs_toggled(bool checked)
 {
   QSettingsCached settings;
   settings.setValue("view/showCrosshairs", checked);
+#ifdef ENABLE_4D
+  forEachView([checked](QGLView *v) {
+    v->setShowCrosshairs(checked);
+    v->update();
+  });
+#else
   this->qglview->setShowCrosshairs(checked);
   this->qglview->update();
+#endif
 }
 
 void MainWindow::on_viewActionShowScaleProportional_toggled(bool checked)
 {
   QSettingsCached settings;
   settings.setValue("view/showScaleProportional", checked);
+#ifdef ENABLE_4D
+  forEachView([checked](QGLView *v) {
+    v->setShowScaleProportional(checked);
+    v->update();
+  });
+#else
   this->qglview->setShowScaleProportional(checked);
   this->qglview->update();
+#endif
 }
 
 bool MainWindow::isEmpty()
@@ -2832,50 +3032,106 @@ void MainWindow::editorContentChanged()
 
 void MainWindow::on_viewActionTop_triggered()
 {
+#ifdef ENABLE_4D
+  forEach3DView([](QGLView *v) {
+    v->cam.object_rot << 90, 0, 0;
+    v->update();
+  });
+#else
   qglview->cam.object_rot << 90, 0, 0;
   this->qglview->update();
+#endif
 }
 
 void MainWindow::on_viewActionBottom_triggered()
 {
+#ifdef ENABLE_4D
+  forEach3DView([](QGLView *v) {
+    v->cam.object_rot << 270, 0, 0;
+    v->update();
+  });
+#else
   qglview->cam.object_rot << 270, 0, 0;
   this->qglview->update();
+#endif
 }
 
 void MainWindow::on_viewActionLeft_triggered()
 {
+#ifdef ENABLE_4D
+  forEach3DView([](QGLView *v) {
+    v->cam.object_rot << 0, 0, 90;
+    v->update();
+  });
+#else
   qglview->cam.object_rot << 0, 0, 90;
   this->qglview->update();
+#endif
 }
 
 void MainWindow::on_viewActionRight_triggered()
 {
+#ifdef ENABLE_4D
+  forEach3DView([](QGLView *v) {
+    v->cam.object_rot << 0, 0, 270;
+    v->update();
+  });
+#else
   qglview->cam.object_rot << 0, 0, 270;
   this->qglview->update();
+#endif
 }
 
 void MainWindow::on_viewActionFront_triggered()
 {
+#ifdef ENABLE_4D
+  forEach3DView([](QGLView *v) {
+    v->cam.object_rot << 0, 0, 0;
+    v->update();
+  });
+#else
   qglview->cam.object_rot << 0, 0, 0;
   this->qglview->update();
+#endif
 }
 
 void MainWindow::on_viewActionBack_triggered()
 {
+#ifdef ENABLE_4D
+  forEach3DView([](QGLView *v) {
+    v->cam.object_rot << 0, 0, 180;
+    v->update();
+  });
+#else
   qglview->cam.object_rot << 0, 0, 180;
   this->qglview->update();
+#endif
 }
 
 void MainWindow::on_viewActionDiagonal_triggered()
 {
+#ifdef ENABLE_4D
+  forEach3DView([](QGLView *v) {
+    v->cam.object_rot << 35, 0, -25;
+    v->update();
+  });
+#else
   qglview->cam.object_rot << 35, 0, -25;
   this->qglview->update();
+#endif
 }
 
 void MainWindow::on_viewActionCenter_triggered()
 {
+#ifdef ENABLE_4D
+  forEachView([](QGLView *v) {
+    v->cam.object_trans << 0, 0, 0;
+    v->update();
+  });
+#else
   qglview->cam.object_trans << 0, 0, 0;
   this->qglview->update();
+#endif
 }
 
 void MainWindow::setProjectionType(ProjectionType mode)
@@ -2883,8 +3139,15 @@ void MainWindow::setProjectionType(ProjectionType mode)
   const bool isOrthogonal = ProjectionType::ORTHOGONAL == mode;
   QSettingsCached settings;
   settings.setValue("view/orthogonalProjection", isOrthogonal);
+#ifdef ENABLE_4D
+  forEach3DView([isOrthogonal](QGLView *v) {
+    v->setOrthoMode(isOrthogonal);
+    v->update();
+  });
+#else
   qglview->setOrthoMode(isOrthogonal);
   qglview->update();
+#endif
 }
 
 void MainWindow::on_viewActionPerspective_toggled(bool checked)
@@ -2914,14 +3177,39 @@ void MainWindow::viewTogglePerspective()
 
 void MainWindow::on_viewActionResetView_triggered()
 {
+#ifdef ENABLE_4D
+  forEach3DView([](QGLView *v) {
+    v->resetView();
+    v->update();
+  });
+  if (this->viewportGrid) {
+    this->viewportGrid->syncV2FromV1IfLocked();
+    this->viewportGrid->resetView3();
+  }
+#else
   this->qglview->resetView();
   this->qglview->update();
+#endif
 }
 
 void MainWindow::on_viewActionViewAll_triggered()
 {
+#ifdef ENABLE_4D
+  forEachView([](QGLView *v) {
+    v->viewAll();
+    v->update();
+  });
+  if (this->viewportGrid) {
+    if (auto *v3 = this->viewportGrid->view3()) {
+      v3->setOrthoMode(true);
+      v3->cam.object_rot << 90.0, 0.0, 0.0;
+      v3->update();
+    }
+  }
+#else
   this->qglview->viewAll();
   this->qglview->update();
+#endif
 }
 
 void MainWindow::on_viewActionHideEditorToolBar_toggled(bool checked)
@@ -3057,6 +3345,18 @@ void MainWindow::onExperimentalChanged()
       }
     }
   }
+#ifdef ENABLE_4D
+  const bool fourDEnabled = Feature::Experimental4D.is_enabled();
+  if (this->hyperplaneDock) {
+    this->hyperplaneDock->toggleViewAction()->setVisible(fourDEnabled);
+    if (!fourDEnabled) {
+      this->hyperplaneDock->hide();
+    }
+  }
+  if (!fourDEnabled && this->is4DModeActive) {
+    set4DViewMode(false);
+  }
+#endif
 }
 
 void MainWindow::onColorListColorSelected(const QString& selectedColor)
@@ -3159,6 +3459,9 @@ void MainWindow::updateDockTitles()
   colorListDock->setNameSuffix(name);
   viewportControlDock->setNameSuffix(name);
   parameterDock->setNameSuffix(name);
+#ifdef ENABLE_4D
+  if (hyperplaneDock) hyperplaneDock->setNameSuffix(name);
+#endif
 }
 
 QString MainWindow::getCurrentFileName() const
@@ -3202,6 +3505,13 @@ void MainWindow::onTabManagerAboutToCloseEditor(EditorInterface *closingEditor)
 
     // Invalidate renderers before we kill the CSG tree, with our own GL
     // context current so their buffers are deleted where they were created.
+#ifdef ENABLE_4D
+    releaseAllRenderers();
+    this->rootGeom2.reset();
+    this->rootCutPoly.reset();
+    if (this->slice4Worker) this->slice4Worker->clearCache();
+    set4DViewMode(false);
+#else
     this->qglview->withCurrentContext([this]() {
       this->qglview->setRenderer(nullptr);
 #ifdef ENABLE_OPENCSG
@@ -3209,6 +3519,7 @@ void MainWindow::onTabManagerAboutToCloseEditor(EditorInterface *closingEditor)
 #endif
       this->thrownTogetherRenderer = nullptr;
     });
+#endif
 
     // Remove previous CSG tree
     this->absoluteRootNode.reset();
@@ -3390,8 +3701,15 @@ void MainWindow::on_editActionPreferences_triggered()
 void MainWindow::setColorScheme(const QString& scheme)
 {
   RenderSettings::inst()->colorscheme = scheme.toStdString();
+#ifdef ENABLE_4D
+  forEachView([&scheme](QGLView *v) {
+    v->setColorScheme(scheme.toStdString());
+    v->update();
+  });
+#else
   this->qglview->setColorScheme(scheme.toStdString());
   this->qglview->update();
+#endif
 }
 
 void MainWindow::setFont(const QString& family, uint size)
@@ -3547,6 +3865,17 @@ void MainWindow::setupCoreSubsystems()
 
   this->geometryWorker = new GeometryWorker();
   connect(this->geometryWorker, &GeometryWorker::done, this, &MainWindow::actionRenderDone);
+#ifdef ENABLE_4D
+  this->slice4Worker = new Slice4Worker();
+  connect(this->slice4Worker, &Slice4Worker::jobAboutToStart, this,
+          &MainWindow::onSlice4WorkerAboutToStart);
+  connect(this->slice4Worker, &Slice4Worker::done, this, &MainWindow::actionSlice4RenderDone);
+
+  this->preview4dDebounceTimer = new QTimer(this);
+  this->preview4dDebounceTimer->setSingleShot(true);
+  this->preview4dDebounceTimer->setInterval(60);
+  connect(this->preview4dDebounceTimer, &QTimer::timeout, this, &MainWindow::refresh4DPreview);
+#endif
 
   autoReloadTimer = new QTimer(this);
   autoReloadTimer->setSingleShot(false);
@@ -3582,10 +3911,21 @@ void MainWindow::setupPreferences()
   connect(GlobalPreferences::inst(), &Preferences::toolbarExportChanged, this,
           &MainWindow::updateExportActions);
 
-  connect(GlobalPreferences::inst(), &Preferences::requestRedraw, this->qglview,
-          QOverload<>::of(&QGLView::update));
-  connect(GlobalPreferences::inst(), &Preferences::updateMouseCentricZoom, this->qglview,
-          &QGLView::setMouseCentricZoom);
+  connect(GlobalPreferences::inst(), &Preferences::requestRedraw, this, [this]() {
+#ifdef ENABLE_4D
+    forEachView([](QGLView *v) { v->update(); });
+#else
+    this->qglview->update();
+#endif
+  });
+  connect(GlobalPreferences::inst(), &Preferences::updateMouseCentricZoom, this,
+          [this](bool enabled) {
+#ifdef ENABLE_4D
+            forEachView([enabled](QGLView *v) { v->setMouseCentricZoom(enabled); });
+#else
+            this->qglview->setMouseCentricZoom(enabled);
+#endif
+          });
   connect(GlobalPreferences::inst()->MouseConfig, &MouseConfigWidget::updateMouseActions, this,
           &MainWindow::setAllMouseViewActions);
 
@@ -3630,6 +3970,10 @@ void MainWindow::setupStatusBar()
   connect(scadApp, &OpenSCADApp::backend3DChanged, this, &MainWindow::updateBackend3DLabel);
   updateBackend3DLabel();
   this->statusBar()->addPermanentWidget(&this->backend3DLabel);
+#ifdef ENABLE_4D
+  this->hyperplaneStatusLabel.hide();
+  this->statusBar()->addPermanentWidget(&this->hyperplaneStatusLabel);
+#endif
 
   updateStatusBar(nullptr);
 }
@@ -3786,12 +4130,46 @@ void MainWindow::setupAIDock()
  */
 void MainWindow::setup3DView()
 {
+#ifdef ENABLE_4D
+  const int qglIdx = this->verticalLayout_3->indexOf(this->qglview);
+  this->verticalLayout_3->removeWidget(this->qglview);
+  this->viewportGrid = new ViewportGrid(this->qglview, this->mainWidget);
+  this->verticalLayout_3->insertWidget(qglIdx, this->viewportGrid, 1);
+  if (auto *v2 = this->viewportGrid->view2()) {
+    connect(v2, &QGLView::initialized, this, [this]() {
+      if (!this->is4DModeActive || !this->viewportGrid) return;
+      auto *view2 = this->viewportGrid->view2();
+      if (!view2) return;
+      if (this->isPreview) {
+#ifdef ENABLE_OPENCSG
+        if (view2->hasOpenCSGSupport() && !viewActionThrownTogether->isChecked()) {
+          view2->setRenderer(this->previewRenderer2 ? this->previewRenderer2
+                                                    : this->thrownTogetherRenderer2);
+        } else
+#endif
+        {
+          view2->setRenderer(this->thrownTogetherRenderer2);
+        }
+      } else {
+        view2->setRenderer(this->geomRenderer2);
+      }
+      view2->updateColorScheme();
+      view2->update();
+    });
+  }
+#endif
+
   this->qglview->statusLabel = new QLabel(this);
   this->qglview->statusLabel->setMinimumWidth(100);
   statusBar()->addWidget(this->qglview->statusLabel);
 
   const QSettingsCached settings;
+#ifdef ENABLE_4D
+  const bool mcz = Settings::Settings::mouseCentricZoom.value();
+  forEachView([mcz](QGLView *v) { v->setMouseCentricZoom(mcz); });
+#else
   this->qglview->setMouseCentricZoom(Settings::Settings::mouseCentricZoom.value());
+#endif
   this->setAllMouseViewActions();
   this->meas.setView(qglview);
   resetMeasurementsState(false, "Render (not preview) to enable measurements");
@@ -3849,6 +4227,9 @@ void MainWindow::setupDocks()
     {colorListDock, _("C&olor List")},
     {viewportControlDock, _("&Viewport Control")},
     {aiDock,_("&AI Chat")}
+#ifdef ENABLE_4D
+    ,{hyperplaneDock, _("&4D Hyperplanes")}
+#endif
   };
   // clang-format off
 
@@ -4104,6 +4485,12 @@ void MainWindow::restoreWindowState()
     tabifyDockWidget(parameterDock, aiDock);
     parameterDock->hide();
     aiDock->hide();
+#ifdef ENABLE_4D
+    if (hyperplaneDock) {
+      tabifyDockWidget(parameterDock, hyperplaneDock);
+      hyperplaneDock->hide();
+    }
+#endif
     errorLogDock->hide();
     fontListDock->hide();
     colorListDock->hide();
@@ -4182,3 +4569,329 @@ void MainWindow::updateBackend3DLabel()
     backend3DLabel.show();
   }
 }
+
+#ifdef ENABLE_4D
+
+void MainWindow::setupHyperplaneDock()
+{
+  this->hyperplaneDock = new HyperplaneDock(this);
+  addDockWidget(Qt::RightDockWidgetArea, this->hyperplaneDock);
+  this->hyperplaneDock->hide();
+
+  connect(this->hyperplaneDock, &Dock::visibilityChanged, this,
+          &MainWindow::onHyperplaneDockVisibilityChanged);
+  connect(this->hyperplaneDock, &HyperplaneDock::hyperplanesChanged, this,
+          &MainWindow::onHyperplanesChanged);
+}
+
+void MainWindow::onHyperplaneDockVisibilityChanged(bool)
+{
+}
+
+void MainWindow::forEachView(const std::function<void(QGLView *)>& fn)
+{
+  if (this->viewportGrid) {
+    this->viewportGrid->forEachView(fn);
+    return;
+  }
+  if (this->qglview) fn(this->qglview);
+}
+
+void MainWindow::forEach3DView(const std::function<void(QGLView *)>& fn)
+{
+  if (this->viewportGrid) {
+    this->viewportGrid->forEach3DView(fn);
+    return;
+  }
+  if (this->qglview) fn(this->qglview);
+}
+
+void MainWindow::releaseAllRenderers()
+{
+  this->qglview->withCurrentContext([this]() {
+    this->qglview->setRenderer(nullptr);
+    if (this->viewportGrid) {
+      if (auto *v2 = this->viewportGrid->view2()) v2->setRenderer(nullptr);
+      if (auto *v3 = this->viewportGrid->view3()) v3->setRenderer(nullptr);
+    }
+    this->geomRenderer = nullptr;
+    this->geomRenderer2 = nullptr;
+    this->cutRenderer3 = nullptr;
+#ifdef ENABLE_OPENCSG
+    this->previewRenderer = nullptr;
+    this->previewRenderer2 = nullptr;
+#endif
+    this->thrownTogetherRenderer = nullptr;
+    this->thrownTogetherRenderer2 = nullptr;
+  });
+}
+
+void MainWindow::set4DViewMode(bool active)
+{
+  this->is4DModeActive = active;
+  if (this->viewportGrid) {
+    this->viewportGrid->setFourDMode(active);
+  }
+  this->hyperplaneStatusLabel.setVisible(active);
+  if (active && this->hyperplaneDock) {
+    update4DStatus(this->hyperplaneDock->h1(), this->hyperplaneDock->h2());
+    if (!this->hyperplaneDockAutoShown) {
+      this->hyperplaneDock->show();
+      this->hyperplaneDock->raise();
+      this->hyperplaneDockAutoShown = true;
+    }
+  } else {
+    this->hyperplaneStatusLabel.clear();
+  }
+}
+
+void MainWindow::update4DStatus(const Hyperplane4& h1, const Hyperplane4& h2)
+{
+  if (!this->viewportGrid) return;
+  const QString summary = this->viewportGrid->updateHyperplaneInfo(h1, h2);
+  this->hyperplaneStatusLabel.setText(summary);
+}
+
+void MainWindow::onHyperplanesChanged(const Hyperplane4& h1, const Hyperplane4& h2)
+{
+  update4DStatus(h1, h2);
+  if (!this->is4DModeActive || !this->rootNode) return;
+
+  if (this->isPreview) {
+    if (this->preview4dDebounceTimer) this->preview4dDebounceTimer->start(60);
+  } else if (this->slice4Worker) {
+    this->slice4Worker->requestDebounced(this->tree, h1, h2);
+  }
+}
+
+void MainWindow::refresh4DPreview()
+{
+  if (!this->is4DModeActive || !this->rootNode || !this->isPreview) return;
+  if (GuiLocker::isLocked()) {
+    this->preview4dDebounceTimer->start(40);
+    return;
+  }
+  const GuiLocker lock;
+  auto guard = scopedSetCurrentOutput();
+  compileCSG4D(false);
+  selectPreviewViewMode();
+}
+
+void MainWindow::onSlice4WorkerAboutToStart()
+{
+  GuiLocker::lock();
+  setCurrentOutput();
+  this->slice4FullRenderPending = false;
+}
+
+void MainWindow::compileCSG4D(bool verboseLogs)
+{
+  if (!this->rootNode || !this->hyperplaneDock) return;
+
+  const Hyperplane4 h1 = this->hyperplaneDock->h1();
+  const Hyperplane4 h2 = this->hyperplaneDock->h2();
+  const HyperFrame f1 = four::frame(h1);
+  const HyperFrame f2 = four::frame(h2);
+
+  this->qglview->withCurrentContext([this]() {
+    this->qglview->setRenderer(nullptr);
+    if (this->viewportGrid) {
+      if (auto *v2 = this->viewportGrid->view2()) v2->setRenderer(nullptr);
+      if (auto *v3 = this->viewportGrid->view3()) v3->setRenderer(nullptr);
+    }
+#ifdef ENABLE_OPENCSG
+    this->previewRenderer = nullptr;
+    this->previewRenderer2 = nullptr;
+#endif
+    this->thrownTogetherRenderer = nullptr;
+    this->thrownTogetherRenderer2 = nullptr;
+    this->cutRenderer3 = nullptr;
+  });
+
+  if (verboseLogs) {
+    LOG("Compiling 4D design (H₁/H₂ CSG preview + H₁∩H₂ Manifold cut)...");
+    this->processEvents();
+  }
+
+  OpenSCAD::hardwarnings = GlobalPreferences::inst()->getValue("advanced/enableHardwarnings").toBool();
+  const size_t normalizelimit =
+    2ul * GlobalPreferences::inst()->getValue("advanced/openCSGLimit").toUInt();
+  const size_t opencsg_limit = GlobalPreferences::inst()->getValue("advanced/openCSGLimit").toUInt();
+  CSGTreeNormalizer normalizer(normalizelimit);
+
+  auto normalizeProducts = [&](const std::shared_ptr<CSGNode>& root,
+                               const std::vector<std::shared_ptr<CSGNode>>& highlights,
+                               const std::vector<std::shared_ptr<CSGNode>>& backgrounds,
+                               std::shared_ptr<CSGNode>& outNormalized,
+                               std::shared_ptr<CSGProducts>& outRootProd,
+                               std::shared_ptr<CSGProducts>& outHiProd,
+                               std::shared_ptr<CSGProducts>& outBgProd) {
+    if (root) {
+      outNormalized = normalizer.normalize(root);
+      if (outNormalized) {
+        outRootProd = std::make_shared<CSGProducts>();
+        outRootProd->import(outNormalized);
+      } else {
+        outRootProd.reset();
+      }
+    } else {
+      outNormalized.reset();
+      outRootProd.reset();
+    }
+
+    if (!highlights.empty()) {
+      outHiProd = std::make_shared<CSGProducts>();
+      for (const auto& t : highlights) {
+        if (auto n = normalizer.normalize(t)) outHiProd->import(n);
+      }
+    } else {
+      outHiProd.reset();
+    }
+
+    if (!backgrounds.empty()) {
+      outBgProd = std::make_shared<CSGProducts>();
+      for (const auto& t : backgrounds) {
+        if (auto n = normalizer.normalize(t)) outBgProd->import(n);
+      }
+    } else {
+      outBgProd.reset();
+    }
+  };
+
+  try {
+    GeometryEvaluator geomevaluator(this->tree);
+    four::SliceEvaluator sliceEval(this->tree, geomevaluator, this->dim4Analyzer);
+
+    // Viewport 1 (H1)
+    this->csgRoot = sliceEval.evaluateCSG(*this->rootNode, h1, f1);
+    normalizeProducts(this->csgRoot, sliceEval.getHighlightNodes(), sliceEval.getBackgroundNodes(),
+                      this->normalizedRoot, this->rootProduct, this->highlightsProducts,
+                      this->backgroundProducts);
+#ifdef ENABLE_OPENCSG
+    if (!this->rootProduct || this->rootProduct->size() <= opencsg_limit) {
+      this->previewRenderer = std::make_shared<OpenCSGRenderer>(
+        this->rootProduct, this->highlightsProducts, this->backgroundProducts);
+    }
+#endif
+    this->thrownTogetherRenderer = std::make_shared<ThrownTogetherRenderer>(
+      this->rootProduct, this->highlightsProducts, this->backgroundProducts);
+
+    // Viewport 2 (H2)
+    auto csg2 = sliceEval.evaluateCSG(*this->rootNode, h2, f2);
+    std::shared_ptr<CSGNode> norm2;
+    std::shared_ptr<CSGProducts> prod2, hi2, bg2;
+    normalizeProducts(csg2, sliceEval.getHighlightNodes(), sliceEval.getBackgroundNodes(), norm2, prod2,
+                      hi2, bg2);
+#ifdef ENABLE_OPENCSG
+    if (!prod2 || prod2->size() <= opencsg_limit) {
+      this->previewRenderer2 = std::make_shared<OpenCSGRenderer>(prod2, hi2, bg2);
+    }
+#endif
+    this->thrownTogetherRenderer2 = std::make_shared<ThrownTogetherRenderer>(prod2, hi2, bg2);
+
+    // Viewport 3 (P = H1 ∩ H2): always exact Manifold 2D cut of the H1 slice.
+    const auto cut = four::cutFrame(h1, h2);
+    if (cut.has_value()) {
+      auto g1 = sliceEval.evaluateGeometry(*this->rootNode, h1, f1, /*allownef=*/true);
+      this->rootCutPoly = four::cutSlice(g1, f1, *cut);
+      this->cutRenderer3 = (this->rootCutPoly && !this->rootCutPoly->isEmpty())
+                             ? std::make_shared<PolySetRenderer>(this->rootCutPoly)
+                             : nullptr;
+      if (this->viewportGrid) this->viewportGrid->setParallel(false);
+    } else {
+      this->rootCutPoly.reset();
+      this->cutRenderer3.reset();
+      if (this->viewportGrid) this->viewportGrid->setParallel(true);
+    }
+
+    update4DStatus(h1, h2);
+    if (verboseLogs) {
+      LOG("4D compile and preview finished.");
+      renderStatistic.printRenderingTime();
+      this->processEvents();
+    }
+  } catch (const ProgressCancelException&) {
+    LOG("4D CSG generation cancelled.");
+  } catch (const HardWarningException&) {
+    exceptionCleanup();
+  } catch (const std::exception& e) {
+    LOG(message_group::Error, "4D preview error: %1$s", e.what());
+  }
+}
+
+void MainWindow::actionSlice4RenderDone(const std::shared_ptr<const Geometry>& g1,
+                                        const std::shared_ptr<const Geometry>& g2,
+                                        const std::shared_ptr<const Polygon2d>& poly2d)
+{
+  const bool wasFullRender = this->slice4FullRenderPending;
+  this->slice4FullRenderPending = false;
+
+  progress_report_fin();
+
+  this->qglview->withCurrentContext([this]() {
+    this->qglview->setRenderer(nullptr);
+    if (this->viewportGrid) {
+      if (auto *v2 = this->viewportGrid->view2()) v2->setRenderer(nullptr);
+      if (auto *v3 = this->viewportGrid->view3()) v3->setRenderer(nullptr);
+    }
+    this->geomRenderer = nullptr;
+    this->geomRenderer2 = nullptr;
+    this->cutRenderer3 = nullptr;
+  });
+
+  this->rootGeom = g1;
+  this->rootGeom2 = g2;
+  this->rootCutPoly = poly2d;
+
+  this->geomRenderer = makeGeomRenderer(g1);
+  this->geomRenderer2 = makeGeomRenderer(g2);
+
+  if (poly2d == nullptr) {
+    this->cutRenderer3 = nullptr;
+    if (this->viewportGrid) this->viewportGrid->setParallel(true);
+  } else {
+    this->cutRenderer3 =
+      poly2d->isEmpty() ? nullptr : std::make_shared<PolySetRenderer>(poly2d);
+    if (this->viewportGrid) this->viewportGrid->setParallel(false);
+  }
+
+  if (wasFullRender && g1) {
+    std::vector<std::string> options;
+    if (Settings::Settings::summaryCamera.value()) options.emplace_back(RenderStatistic::CAMERA);
+    if (Settings::Settings::summaryArea.value()) options.emplace_back(RenderStatistic::AREA);
+    if (Settings::Settings::summaryBoundingBox.value()) {
+      options.emplace_back(RenderStatistic::BOUNDING_BOX);
+    }
+    renderStatistic.printAll(g1, qglview->cam, options);
+    LOG("4D rendering finished.");
+    resetMeasurementsState(true, "Click to start measuring");
+
+    const bool renderSoundEnabled =
+      GlobalPreferences::inst()->getValue("advanced/enableSoundNotification").toBool();
+    const uint soundThreshold =
+      GlobalPreferences::inst()->getValue("advanced/timeThresholdOnRenderCompleteSound").toUInt();
+    if (renderSoundEnabled && soundThreshold <= renderStatistic.ms().count() / 1000) {
+      renderCompleteSoundEffect->play();
+    }
+    if (rootGeomEditor) rootGeomEditor->contentsRendered = true;
+  } else if (wasFullRender) {
+    resetMeasurementsState(false, "No top level geometry; render something to enable measurements");
+    LOG(message_group::UI_Warning, "No top level 4D geometry to render");
+  }
+
+  if (!this->isPreview) {
+    viewModeRender();
+  }
+  updateStatusBar(nullptr);
+  compileEnded();
+}
+
+std::shared_ptr<const Geometry> MainWindow::getExportGeometry(unsigned int dim) const
+{
+  if (this->is4DModeActive && dim == 2 && this->rootCutPoly) {
+    return this->rootCutPoly;
+  }
+  return this->rootGeom;
+}
+
+#endif  // ENABLE_4D

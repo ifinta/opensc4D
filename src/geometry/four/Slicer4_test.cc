@@ -16,7 +16,6 @@
 #include <array>
 #include <catch2/catch_all.hpp>
 #include <cmath>
-#include <iostream>
 #include <map>
 #include <memory>
 #include <random>
@@ -78,6 +77,8 @@ struct MessageCapture {
 };
 
 struct EvalContext {
+  // Declared first so reverse-order destruction frees file_context before session.
+  std::unique_ptr<EvaluationSession> session;
   std::unique_ptr<SourceFile> file;
   std::shared_ptr<const FileContext> file_context;
   std::shared_ptr<AbstractNode> root;
@@ -100,8 +101,8 @@ EvalContext parseScad(const std::string& code)
   ctx.file.reset(file);
 
   AbstractNode::resetIndexCounter();
-  EvaluationSession session{"."};
-  ContextHandle<BuiltinContext> builtin_context{Context::create<BuiltinContext>(&session)};
+  ctx.session = std::make_unique<EvaluationSession>(".");
+  ContextHandle<BuiltinContext> builtin_context{Context::create<BuiltinContext>(ctx.session.get())};
   ctx.root = ctx.file->instantiate(*builtin_context, &ctx.file_context);
   REQUIRE(ctx.root != nullptr);
   ctx.tree = std::make_unique<Tree>(ctx.root, ".");
@@ -270,10 +271,8 @@ TEST_CASE("Oracle 1 & 2: 30-deg XW-rotated tesseract sliced by H1 (w=0) and H2 (
   };
 
   for (const auto& src : scripts) {
-    std::cerr << "[O12] start: " << src << "\n";
     INFO("script: " << src);
     auto ctx = parseScad(src);
-    std::cerr << "[O12] parsed\n";
     four::Dim4Analyzer analyzer;
     analyzer.analyze(*ctx.root);
     CHECK(analyzer.is4D(*ctx.root));
@@ -290,7 +289,6 @@ TEST_CASE("Oracle 1 & 2: 30-deg XW-rotated tesseract sliced by H1 (w=0) and H2 (
     auto g2 = eval.evaluateGeometry(*ctx.root, h2);
     checkBBox(g2->getBoundingBox(), Vector3d(-1, -1, -half_x), Vector3d(1, 1, half_x));
     CHECK(volume3D(g2) == Catch::Approx(expected_vol).margin(kVolTol));
-    std::cerr << "[O12] end iter\n";
   }
 
   // Direct PolySet4 slicing matches the analytic prism slicer.
@@ -460,14 +458,11 @@ TEST_CASE("Oracle 7 & 8: Prism n_w=0 branch and closed-interval boundary rule",
   }
 
   // Same boundary checks on PolySet4 path.
-  std::cerr << "[O7] creating ps4\n";
   auto ps4 = PolySet4::createTesseract(Vector4d(-1, -1, -1, -1), Vector4d(1, 1, 1, 1));
   for (const auto& hp : {hx_03, hw_p1, hw_m1, hx_p1, hx_m1}) {
-    std::cerr << "[O7] slicing n=" << hp.n.transpose() << " d=" << hp.d << "\n";
     INFO("PolySet4 hp n=" << hp.n.transpose() << " d=" << hp.d);
     auto g = std::shared_ptr<const Geometry>(
       four::slicePolySet4(*ps4, Transform4d::Identity(), hp, four::frame(hp)));
-    std::cerr << "[O7] sliced facets=" << (g ? g->numFacets() : 0) << "\n";
     checkBBox(g->getBoundingBox(), Vector3d(-1, -1, -1), Vector3d(1, 1, 1));
     CHECK(volume3D(g) == Catch::Approx(8.0).margin(kVolTol));
   }

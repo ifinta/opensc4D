@@ -29,10 +29,18 @@
 #include <string>
 #include <utility>
 
+#ifdef ENABLE_4D
+struct Hyperplane4;
+#endif
+
 extern bool parse(class SourceFile *& file, const std::string& text, const std::string& filename,
                   const std::string& mainFile, int debug);
 
 extern std::string commandline_commands;
+#ifdef ENABLE_4D
+const Hyperplane4 *commandline_h1();
+const Hyperplane4 *commandline_h2();
+#endif
 
 void set_render_color_scheme(const std::string& color_scheme, const bool exit_if_not_found);
 void localization_init();

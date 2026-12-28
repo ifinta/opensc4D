@@ -579,6 +579,9 @@ void Preferences::setupFeaturesPage()
     cb->setFont(bold_font);
     // synchronize Qt settings with the feature settings
     bool value = getValue(featurekey).toBool();
+#ifdef ENABLE_4D
+    if (feature == &Feature::Experimental4D && feature->is_enabled()) value = true;
+#endif
     feature->enable(value);
     cb->setChecked(value);
     cb->setProperty(featurePropertyName, QVariant::fromValue<Feature *>(feature));
