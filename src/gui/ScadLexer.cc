@@ -39,7 +39,11 @@ ScadLexer::ScadLexer(QObject *parent) : QsciLexerCPP(parent)
     "minkowski hull resize child children echo union difference "
     "intersection linear_extrude rotate_extrude import group "
     "projection render surface scale rotate mirror translate "
-    "multmatrix color offset intersection_for roof fill";
+    "multmatrix color offset intersection_for roof fill"
+#ifdef ENABLE_4D
+    " w_extrude hypersphere spherinder duocylinder polytope4"
+#endif
+    ;
 
   setFoldComments(true);
   setFoldAtElse(true);
@@ -141,7 +145,11 @@ void Lex::default_rules()
     "is_function is_object");
   defineRules(functions, efunction);
 
-  std::string models("sphere cube cylinder polyhedron square polygon text circle surface roof");
+  std::string models("sphere cube cylinder polyhedron square polygon text circle surface roof"
+#ifdef ENABLE_4D
+                     " w_extrude hypersphere spherinder duocylinder polytope4"
+#endif
+  );
   defineRules(models, emodel);
 
   // Operators and Modifier Characters

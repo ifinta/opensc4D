@@ -155,6 +155,60 @@ Vector4d randomUnit4(std::mt19937& rng)
   return v.normalized();
 }
 
+std::shared_ptr<const Leaf4Node> findLeaf4(const std::shared_ptr<const AbstractNode>& node)
+{
+  if (!node) return nullptr;
+  if (auto l = std::dynamic_pointer_cast<const Leaf4Node>(node)) return l;
+  for (const auto& ch : node->getChildren()) {
+    if (auto l = findLeaf4(ch)) return l;
+  }
+  return nullptr;
+}
+
+void checkClosedManifold4(const PolySet4& ps4)
+{
+  REQUIRE_FALSE(ps4.isEmpty());
+  auto canonicalTri = [](int a, int b, int c) {
+    std::array<int, 3> s{a, b, c};
+    int parity = 1;
+    if (s[0] > s[1]) {
+      std::swap(s[0], s[1]);
+      parity = -parity;
+    }
+    if (s[1] > s[2]) {
+      std::swap(s[1], s[2]);
+      parity = -parity;
+    }
+    if (s[0] > s[1]) {
+      std::swap(s[0], s[1]);
+      parity = -parity;
+    }
+    return std::make_pair(s, parity);
+  };
+
+  std::map<std::array<int, 3>, int> count_map;
+  std::map<std::array<int, 3>, int> orient_sum;
+  for (const auto& t : ps4.tets) {
+    const std::array<std::array<int, 3>, 4> faces = {{
+      {t[1], t[2], t[3]},
+      {t[0], t[3], t[2]},
+      {t[0], t[1], t[3]},
+      {t[0], t[2], t[1]},
+    }};
+    for (const auto& f : faces) {
+      const auto [key, parity] = canonicalTri(f[0], f[1], f[2]);
+      count_map[key] += 1;
+      orient_sum[key] += parity;
+    }
+  }
+  CHECK(count_map.size() == 2u * ps4.tets.size());
+  for (const auto& [key, cnt] : count_map) {
+    CHECK(cnt == 2);
+    CHECK(orient_sum[key] == 0);
+  }
+  CHECK(ps4.volume4() > 0.0);
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------------------------
@@ -535,6 +589,354 @@ TEST_CASE("SliceEvaluator CSG mode and error reporting", "[4d][SliceEvaluator]")
     four::SliceEvaluator eval(*mixed.tree, *mixed.geom_eval, analyzer);
     eval.evaluateGeometry(*mixed.root, h);
     CHECK(cap.contains("Mixing 2D/3D and 4D objects is not supported"));
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Phase 4D Primitive Library: hypersphere, spherinder, duocylinder, polytope4
+// ---------------------------------------------------------------------------------------------
+
+TEST_CASE("hypersphere analytic slices, transforms, cuts, and PolySet4 topology",
+          "[4d][hypersphere]")
+{
+  FeatureGuard guard(Feature::Experimental4D, true);
+
+  const auto hw0 = *Hyperplane4::make(Vector4d(0, 0, 0, 1), 0.0);
+  const auto hw12 = *Hyperplane4::make(Vector4d(0, 0, 0, 1), 1.2);
+  const auto hw_tan = *Hyperplane4::make(Vector4d(0, 0, 0, 1), 2.0);
+  const auto hw_out = *Hyperplane4::make(Vector4d(0, 0, 0, 1), 2.5);
+
+  SECTION("Equatorial, d= alias, and off-center slices match exact 3D octa spheres")
+  {
+    auto ctx_r = parseScad("hypersphere(r = 2, $fn = 64);");
+    auto ctx_d = parseScad("hypersphere(d = 4, $fn = 64);");
+    four::SliceEvaluator eval_r(*ctx_r.tree, *ctx_r.geom_eval);
+    four::SliceEvaluator eval_d(*ctx_d.tree, *ctx_d.geom_eval);
+
+    auto g_eq = eval_r.evaluateGeometry(*ctx_r.root, hw0);
+    auto g_d = eval_d.evaluateGeometry(*ctx_d.root, hw0);
+    checkBBox(g_eq->getBoundingBox(), Vector3d(-2, -2, -2), Vector3d(2, 2, 2));
+    checkBBox(g_d->getBoundingBox(), Vector3d(-2, -2, -2), Vector3d(2, 2, 2));
+
+    auto ref2_ctx = parseScad("sphere(r = 2, $fn = 64, style = \"octa\");");
+    auto ref2 = ref2_ctx.geom_eval->evaluateGeometry(*ref2_ctx.root, true);
+    CHECK(volume3D(g_eq) == Catch::Approx(volume3D(ref2)).margin(1e-9));
+    CHECK(volume3D(g_d) == Catch::Approx(volume3D(ref2)).margin(1e-9));
+    CHECK(volume3D(g_eq) == Catch::Approx((32.0 / 3.0) * M_PI).margin(0.2));
+
+    // Off-center w = 1.2 -> exact radius sqrt(4 - 1.44) = 1.6.
+    auto g_off = eval_r.evaluateGeometry(*ctx_r.root, hw12);
+    checkBBox(g_off->getBoundingBox(), Vector3d(-1.6, -1.6, -1.6), Vector3d(1.6, 1.6, 1.6));
+    auto ref16_ctx = parseScad("sphere(r = 1.6, $fn = 64, style = \"octa\");");
+    auto ref16 = ref16_ctx.geom_eval->evaluateGeometry(*ref16_ctx.root, true);
+    CHECK(volume3D(g_off) == Catch::Approx(volume3D(ref16)).margin(1e-9));
+
+    // Tangent and exterior slices are empty.
+    auto g_tan = eval_r.evaluateGeometry(*ctx_r.root, hw_tan);
+    auto g_out = eval_r.evaluateGeometry(*ctx_r.root, hw_out);
+    CHECK((g_tan == nullptr || g_tan->isEmpty()));
+    CHECK((g_out == nullptr || g_out->isEmpty()));
+  }
+
+  SECTION("Translated + rotated oblique slice and T1/T2 PlaneCut4 cross-check")
+  {
+    const Vector4d center(1.0, -2.0, 0.5, 1.5);
+    const auto h1 = *Hyperplane4::make(Vector4d(1, 0, 0, 1), 1.0);
+    const auto h2 = *Hyperplane4::make(Vector4d(0, 1, 0, -0.5), 0.25);
+    const auto f1 = four::frame(h1);
+    const auto f2 = four::frame(h2);
+    const auto cut = four::cutFrame(h1, h2);
+    REQUIRE(cut.has_value());
+
+    const double delta = std::abs(h1.signedDistance(center));
+    const double r_slice = std::sqrt(2.5 * 2.5 - delta * delta);
+    const Vector3d exp_center = f1.toLocal(center);
+
+    auto ctx = parseScad(
+      "translate([1, -2, 0.5, 1.5]) rotate(37, plane=\"xw\") hypersphere(r = 2.5, $fn = 64);");
+    four::SliceEvaluator eval(*ctx.tree, *ctx.geom_eval);
+    auto g1 = eval.evaluateGeometry(*ctx.root, h1, f1);
+    auto g2 = eval.evaluateGeometry(*ctx.root, h2, f2);
+
+    checkBBox(g1->getBoundingBox(), exp_center - Vector3d(r_slice, r_slice, r_slice),
+              exp_center + Vector3d(r_slice, r_slice, r_slice));
+
+    auto c1 = four::cutSlice(g1, f1, *cut);
+    auto c2 = four::cutSlice(g2, f2, *cut);
+    REQUIRE(c1 != nullptr);
+    REQUIRE(c2 != nullptr);
+    CHECK(symmetricDiffArea(c1, c2) <= 1e-6);
+  }
+
+  SECTION("Anisotropic 4D scale yields exact 3D ellipsoid slice")
+  {
+    auto ctx = parseScad("scale([2, 3, 4, 5]) hypersphere(r = 1, $fn = 64);");
+    const auto hw3 = *Hyperplane4::make(Vector4d(0, 0, 0, 1), 3.0);
+    four::SliceEvaluator eval(*ctx.tree, *ctx.geom_eval);
+    auto g = eval.evaluateGeometry(*ctx.root, hw3);
+    // At w = 3, local w = 0.6 -> local radius = 0.8; semi-axes = (1.6, 2.4, 3.2).
+    checkBBox(g->getBoundingBox(), Vector3d(-1.6, -2.4, -3.2), Vector3d(1.6, 2.4, 3.2));
+
+    auto ref_ctx = parseScad("sphere(r = 0.8, $fn = 64, style = \"octa\");");
+    auto ref = ref_ctx.geom_eval->evaluateGeometry(*ref_ctx.root, true);
+    CHECK(volume3D(g) == Catch::Approx(24.0 * volume3D(ref)).margin(1e-6));
+  }
+
+  SECTION("createGeometry() produces a closed oriented 3-manifold PolySet4")
+  {
+    auto ctx = parseScad("hypersphere(r = 1.5, $fn = 12);");
+    auto leaf = findLeaf4(ctx.root);
+    REQUIRE(leaf != nullptr);
+    auto geom = leaf->createGeometry();
+    const auto *ps4 = dynamic_cast<const PolySet4 *>(geom.get());
+    REQUIRE(ps4 != nullptr);
+    checkClosedManifold4(*ps4);
+    CHECK(ps4->volume4() <= 0.5 * M_PI * M_PI * std::pow(1.5, 4));
+  }
+}
+
+TEST_CASE("spherinder prism slices, boundary caps, n_w=0 cylinder, and PolySet4 topology",
+          "[4d][spherinder]")
+{
+  FeatureGuard guard(Feature::Experimental4D, true);
+
+  SECTION("Centered and uncentered w-slices and closed interval boundary rule")
+  {
+    auto ctx = parseScad("spherinder(r = 1.5, h = 4, center = true, $fn = 64);");
+    four::SliceEvaluator eval(*ctx.tree, *ctx.geom_eval);
+    auto ref_ctx = parseScad("sphere(r = 1.5, $fn = 64, style = \"octa\");");
+    auto ref = ref_ctx.geom_eval->evaluateGeometry(*ref_ctx.root, true);
+    const double ref_vol = volume3D(ref);
+
+    for (double w : {-2.0, 0.5, 2.0}) {
+      const auto hw = *Hyperplane4::make(Vector4d(0, 0, 0, 1), w);
+      auto g = eval.evaluateGeometry(*ctx.root, hw);
+      checkBBox(g->getBoundingBox(), Vector3d(-1.5, -1.5, -1.5), Vector3d(1.5, 1.5, 1.5));
+      CHECK(volume3D(g) == Catch::Approx(ref_vol).margin(1e-6));
+    }
+    const auto hw_out = *Hyperplane4::make(Vector4d(0, 0, 0, 1), 2.001);
+    auto gout = eval.evaluateGeometry(*ctx.root, hw_out);
+    CHECK((gout == nullptr || gout->isEmpty()));
+
+    auto unc = parseScad("spherinder(r = 1, h = 3, center = false, $fn = 48);");
+    four::SliceEvaluator ueval(*unc.tree, *unc.geom_eval);
+    for (double w : {0.0, 1.5, 3.0}) {
+      auto g = ueval.evaluateGeometry(*unc.root, *Hyperplane4::make(Vector4d(0, 0, 0, 1), w));
+      checkBBox(g->getBoundingBox(), Vector3d(-1, -1, -1), Vector3d(1, 1, 1));
+    }
+    auto gneg = ueval.evaluateGeometry(*unc.root, *Hyperplane4::make(Vector4d(0, 0, 0, 1), -0.01));
+    CHECK((gneg == nullptr || gneg->isEmpty()));
+  }
+
+  SECTION("n_w = 0 branch yields a 3D cylinder in YZW")
+  {
+    auto ctx = parseScad("spherinder(r = 1.5, h = 4, center = true, $fn = 64);");
+    four::SliceEvaluator eval(*ctx.tree, *ctx.geom_eval);
+    const auto hx09 = *Hyperplane4::make(Vector4d(1, 0, 0, 0), 0.9);
+    auto g = eval.evaluateGeometry(*ctx.root, hx09);
+    // Radius = sqrt(2.25 - 0.81) = 1.2, height = 4 -> volume = pi * 1.44 * 4 = 5.76 * pi.
+    checkBBox(g->getBoundingBox(), Vector3d(-1.2, -1.2, -2.0), Vector3d(1.2, 1.2, 2.0), 1e-2);
+    CHECK(volume3D(g) == Catch::Approx(5.76 * M_PI).margin(0.15));
+  }
+
+  SECTION("Oblique 30-deg XW rotation yields prolate ellipsoid slice")
+  {
+    const double c30 = std::cos(30.0 * M_PI / 180.0);
+    auto ctx = parseScad("rotate(30, plane=\"xw\") spherinder(r = 1.0, h = 4.0, center = true, $fn = 64);");
+    four::SliceEvaluator eval(*ctx.tree, *ctx.geom_eval);
+    auto g = eval.evaluateGeometry(*ctx.root, *Hyperplane4::make(Vector4d(0, 0, 0, 1), 0.0));
+    checkBBox(g->getBoundingBox(), Vector3d(-1.0 / c30, -1.0, -1.0),
+              Vector3d(1.0 / c30, 1.0, 1.0));
+
+    auto ref_ctx = parseScad("sphere(r = 1.0, $fn = 64, style = \"octa\");");
+    auto ref = ref_ctx.geom_eval->evaluateGeometry(*ref_ctx.root, true);
+    CHECK(volume3D(g) == Catch::Approx(volume3D(ref) / c30).margin(1e-6));
+  }
+
+  SECTION("createGeometry() produces a closed oriented 3-manifold PolySet4")
+  {
+    auto ctx = parseScad("spherinder(r = 1.2, h = 2.5, center = true, $fn = 12);");
+    auto leaf = findLeaf4(ctx.root);
+    REQUIRE(leaf != nullptr);
+    auto geom = leaf->createGeometry();
+    const auto *ps4 = dynamic_cast<const PolySet4 *>(geom.get());
+    REQUIRE(ps4 != nullptr);
+    checkClosedManifold4(*ps4);
+  }
+}
+
+TEST_CASE("duocylinder orthogonal slices, rectangular cut, Steinmetz solid, and PolySet4 topology",
+          "[4d][duocylinder]")
+{
+  FeatureGuard guard(Feature::Experimental4D, true);
+
+  SECTION("Orthogonal H1/H2 cylinder slices and exact rectangular 2D cut")
+  {
+    auto ctx = parseScad("duocylinder(r1 = 2.0, r2 = 1.0, $fn = 128);");
+    four::SliceEvaluator eval(*ctx.tree, *ctx.geom_eval);
+
+    const auto h1 = *Hyperplane4::make(Vector4d(0, 0, 0, 1), 0.6);
+    const auto h2 = *Hyperplane4::make(Vector4d(1, 0, 0, 0), 1.2);
+    const auto f1 = four::frame(h1);
+    const auto f2 = four::frame(h2);
+    const auto cut = four::cutFrame(h1, h2);
+    REQUIRE(cut.has_value());
+
+    // H1: w = 0.6 -> cylinder of radius 2, height 2*sqrt(1 - 0.36) = 1.6.
+    auto g1 = eval.evaluateGeometry(*ctx.root, h1, f1);
+    checkBBox(g1->getBoundingBox(), Vector3d(-2.0, -2.0, -0.8), Vector3d(2.0, 2.0, 0.8));
+    const double poly_area_r2 = 128.0 * 0.5 * 4.0 * std::sin(2.0 * M_PI / 128.0);
+    CHECK(volume3D(g1) == Catch::Approx(poly_area_r2 * 1.6).margin(1e-9));
+    CHECK(volume3D(g1) == Catch::Approx(6.4 * M_PI).margin(1e-2));
+
+    // H2: x = 1.2 -> cylinder in YZW of radius 1, height 2*sqrt(4 - 1.44) = 3.2.
+    auto g2 = eval.evaluateGeometry(*ctx.root, h2, f2);
+    checkBBox(g2->getBoundingBox(), Vector3d(-1.6, -1.0, -1.0), Vector3d(1.6, 1.0, 1.0));
+    CHECK(volume3D(g2) == Catch::Approx(3.2 * M_PI).margin(1e-2));
+
+    // 2D cut H1 ∩ H2 -> rectangle [-1.6, 1.6] x [-0.8, 0.8], area = 5.12.
+    auto c1 = four::cutSlice(g1, f1, *cut);
+    auto c2 = four::cutSlice(g2, f2, *cut);
+    REQUIRE(c1 != nullptr);
+    REQUIRE(c2 != nullptr);
+    checkBBox(c1->getBoundingBox(), Vector3d(-1.6, -0.8, 0.0), Vector3d(1.6, 0.8, 0.0), 5e-4);
+    CHECK(c1->area() == Catch::Approx(5.12).margin(2e-3));
+    CHECK(symmetricDiffArea(c1, c2) <= 3e-3);
+  }
+
+  SECTION("45-deg XW-rotated duocylinder produces Steinmetz bicylinder")
+  {
+    auto ctx = parseScad("rotate(45, plane=\"xw\") duocylinder(r1 = 1.5, r2 = 1.5, $fn = 128);");
+    four::SliceEvaluator eval(*ctx.tree, *ctx.geom_eval);
+    auto g = eval.evaluateGeometry(*ctx.root, *Hyperplane4::make(Vector4d(0, 0, 0, 1), 0.0));
+    const double s2 = std::sqrt(2.0);
+    checkBBox(g->getBoundingBox(), Vector3d(-1.5 * s2, -1.5, -1.5),
+              Vector3d(1.5 * s2, 1.5, 1.5), 1e-3);
+    // Analytic volume = (16 * sqrt(2) / 3) * r^3 = 18 * sqrt(2).
+    CHECK(volume3D(g) == Catch::Approx(18.0 * s2).margin(3e-2));
+  }
+
+  SECTION("createGeometry() produces a closed oriented 3-manifold PolySet4")
+  {
+    auto ctx = parseScad("duocylinder(r1 = 2.0, r2 = 1.0, $fn = 24);");
+    auto leaf = findLeaf4(ctx.root);
+    REQUIRE(leaf != nullptr);
+    auto geom = leaf->createGeometry();
+    const auto *ps4 = dynamic_cast<const PolySet4 *>(geom.get());
+    REQUIRE(ps4 != nullptr);
+    checkClosedManifold4(*ps4);
+    const double analytic_v4 = M_PI * M_PI * 4.0 * 1.0;
+    CHECK(ps4->volume4() == Catch::Approx(analytic_v4).margin(0.05 * analytic_v4));
+  }
+}
+
+TEST_CASE("polytope4 5-cell, 16-cell, CSG, toString round-trip, and feature gating",
+          "[4d][polytope4]")
+{
+  FeatureGuard guard(Feature::Experimental4D, true);
+
+  SECTION("5-cell (4-simplex) auto-orients outward and slices to exact tetrahedra")
+  {
+    const std::string scad =
+      "polytope4("
+      "  points = [[0,0,0,0],[2,0,0,0],[0,2,0,0],[0,0,2,0],[0,0,0,2]],"
+      "  tets = [[1,2,3,4],[0,2,3,4],[0,1,3,4],[0,1,2,4],[0,1,2,3]]"
+      ");";
+    auto ctx = parseScad(scad);
+    auto leaf = findLeaf4(ctx.root);
+    REQUIRE(leaf != nullptr);
+    auto geom4 = leaf->createGeometry();
+    const auto *ps4 = dynamic_cast<const PolySet4 *>(geom4.get());
+    REQUIRE(ps4 != nullptr);
+    checkClosedManifold4(*ps4);
+    CHECK(ps4->volume4() == Catch::Approx(16.0 / 24.0).margin(1e-12));
+
+    four::SliceEvaluator eval(*ctx.tree, *ctx.geom_eval);
+    auto g05 = eval.evaluateGeometry(*ctx.root, *Hyperplane4::make(Vector4d(0, 0, 0, 1), 0.5));
+    checkBBox(g05->getBoundingBox(), Vector3d(0, 0, 0), Vector3d(1.5, 1.5, 1.5));
+    CHECK(volume3D(g05) == Catch::Approx(std::pow(1.5, 3) / 6.0).margin(1e-9));
+
+    auto g0 = eval.evaluateGeometry(*ctx.root, *Hyperplane4::make(Vector4d(0, 0, 0, 1), 0.0));
+    checkBBox(g0->getBoundingBox(), Vector3d(0, 0, 0), Vector3d(2.0, 2.0, 2.0));
+    CHECK(volume3D(g0) == Catch::Approx(8.0 / 6.0).margin(1e-9));
+  }
+
+  SECTION("16-cell (orthoplex) slices to exact octahedron")
+  {
+    const std::string scad =
+      "polytope4("
+      "  points = [[1,0,0,0],[-1,0,0,0],[0,1,0,0],[0,-1,0,0],[0,0,1,0],[0,0,-1,0],[0,0,0,1],[0,0,0,-1]],"
+      "  tets = ["
+      "    [0,2,4,6],[0,2,4,7],[0,2,5,6],[0,2,5,7],[0,3,4,6],[0,3,4,7],[0,3,5,6],[0,3,5,7],"
+      "    [1,2,4,6],[1,2,4,7],[1,2,5,6],[1,2,5,7],[1,3,4,6],[1,3,4,7],[1,3,5,6],[1,3,5,7]"
+      "  ]"
+      ");";
+    auto ctx = parseScad(scad);
+    auto leaf = findLeaf4(ctx.root);
+    REQUIRE(leaf != nullptr);
+    auto geom4 = leaf->createGeometry();
+    const auto *ps4 = dynamic_cast<const PolySet4 *>(geom4.get());
+    REQUIRE(ps4 != nullptr);
+    checkClosedManifold4(*ps4);
+    // Unit 4D cross-polytope (16-cell) hypervolume = 2^4 / 4! = 2/3.
+    CHECK(ps4->volume4() == Catch::Approx(2.0 / 3.0).margin(1e-12));
+
+    four::SliceEvaluator eval(*ctx.tree, *ctx.geom_eval);
+    auto g = eval.evaluateGeometry(*ctx.root, *Hyperplane4::make(Vector4d(0, 0, 0, 1), 0.25));
+    checkBBox(g->getBoundingBox(), Vector3d(-0.75, -0.75, -0.75), Vector3d(0.75, 0.75, 0.75));
+    CHECK(volume3D(g) == Catch::Approx((4.0 / 3.0) * std::pow(0.75, 3)).margin(1e-9));
+  }
+
+  SECTION("CSG difference, F5 CSG preview, and toString() round-trip")
+  {
+    const auto hw0 = *Hyperplane4::make(Vector4d(0, 0, 0, 1), 0.0);
+    auto csg_ctx = parseScad(
+      "difference() { hypersphere(r = 2, $fn = 48); duocylinder(r1 = 0.8, r2 = 3, $fn = 48); }");
+    four::SliceEvaluator eval(*csg_ctx.tree, *csg_ctx.geom_eval);
+    auto geom = eval.evaluateGeometry(*csg_ctx.root, hw0);
+    const double vol = volume3D(geom);
+    CHECK(vol > 0.0);
+    CHECK(vol < (32.0 / 3.0) * M_PI);
+
+    auto term = eval.evaluateCSG(*csg_ctx.root, hw0);
+    REQUIRE(term != nullptr);
+    CHECK_FALSE(term->isEmptySet());
+    CHECK(std::dynamic_pointer_cast<CSGOperation>(term) != nullptr);
+
+    const std::vector<std::string> scripts = {
+      "hypersphere(r = 2, $fn = 32);",
+      "spherinder(r = 1.5, h = 3, center = true, $fn = 32);",
+      "duocylinder(r1 = 1.5, r2 = 1.0, $fn = 32);",
+      "polytope4(points=[[0,0,0,0],[2,0,0,0],[0,2,0,0],[0,0,2,0],[0,0,0,2]],"
+      "tets=[[1,2,3,4],[0,2,3,4],[0,1,3,4],[0,1,2,4],[0,1,2,3]]);",
+    };
+    for (const auto& s : scripts) {
+      INFO("round-trip: " << s);
+      auto c1 = parseScad(s);
+      four::SliceEvaluator e1(*c1.tree, *c1.geom_eval);
+      const std::string dumped = c1.tree->getString(*c1.root, "");
+      auto c2 = parseScad(dumped);
+      four::SliceEvaluator e2(*c2.tree, *c2.geom_eval);
+      const double v1 = volume3D(e1.evaluateGeometry(*c1.root, hw0));
+      const double v2 = volume3D(e2.evaluateGeometry(*c2.root, hw0));
+      CHECK(v2 == Catch::Approx(v1).margin(1e-9));
+    }
+  }
+
+  SECTION("All 4 new primitives are gated by Feature::Experimental4D")
+  {
+    FeatureGuard off(Feature::Experimental4D, false);
+    for (const char *s : {
+           "hypersphere(r = 1);",
+           "spherinder(r = 1, h = 2);",
+           "duocylinder(r1 = 1, r2 = 1);",
+           "polytope4(points=[[0,0,0,0],[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]],"
+           "tets=[[1,2,3,4],[0,2,3,4],[0,1,3,4],[0,1,2,4],[0,1,2,3]]);",
+         }) {
+      INFO("gated: " << s);
+      auto ctx = parseScad(s);
+      CHECK(findLeaf4(ctx.root) == nullptr);
+    }
   }
 }
 
