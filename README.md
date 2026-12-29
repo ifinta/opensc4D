@@ -43,12 +43,11 @@ For the full architectural specification and mathematical conventions, see [open
 
 ## Support & Research Funding
 
-**Annual Funding Goal: $150,000 / year**
+**Please, support, fund my work:**
 
-`opensc4D` is an independent open-source engineering and scientific visualization effort. Reaching the **$150,000/year** sustainability target enables full-time work on:
+`opensc4D` is an independent open-source engineering and scientific visualization effort:
 
 - **4D CAD engineering:** Advancing exact hyperplane slicing, new 4D primitives, CSG robustness, and performance across Linux, macOS, and Windows.
-- **Open-source maintenance:** Keeping `opensc4D` clean, documented, tested, and aligned with upstream OpenSCAD releases.
 - **Geometric physics simulations:** Expanding reproducible 4D models, ring-system studies, and curved-trajectory experiments in `examples/4D/`.
 
 ### Ways to Support
