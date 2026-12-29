@@ -29,7 +29,7 @@ rotate(30, plane="xw")
   cube([2, 2, 2, 2], center=true);
 ```
 
-For the full architectural specification and mathematical conventions, see [opensc4D_architecture_plan.md](docs/4d/opensc4D_architecture_plan.md).
+For the full architectural specification and mathematical conventions, see [opensc4D_architecture_plan.md](doc-4d/4d/opensc4D_architecture_plan.md). Attribution and provenance details are documented in [NOTICE.md](NOTICE.md).
 
 ### Gallery
 
@@ -38,6 +38,27 @@ For the full architectural specification and mathematical conventions, see [open
 | ![30-degree XW-rotated tesseract in opensc4D's three-viewport layout with the 4D Hyperplanes dock](doc-4d/4d/picts/000.png)<br>*First MVP render: a 30° XW-rotated tesseract across $H_1$ `(X,Y,Z)`, $H_2$ `(Y,Z,W)`, and $P = H_1 \cap H_2$ `(Y,Z)`.* | ![First working three-viewport 4D CAD render milestone](doc-4d/4d/picts/001.png)<br>*First milestone: celebrating the live three-viewport 4D hyperplane renderer.* |
 | ![4D hypersphere planet core surrounded by a tilted duocylinder ring difference](doc-4d/4d/picts/002.png)<br>*Experiment 1: a `hypersphere` core with a `duocylinder` ring difference rotated in `xw` and `yw`.* | ![Stepped 4D spherinder gravity well intersected by a tilted w_extrude light ray](doc-4d/4d/picts/003.png)<br>*Experiment 2: a stepped `spherinder` gravity well with a tilted `w_extrude` ray at $w = -1.92$.* |
 | ![w_extrude tesseract sliced at x = -1.26 showing a thin slab cross-section in V2](doc-4d/4d/picts/004.png)<br>*Sweeping $H_2$ to $x = -1.26$ on a 30° XW-rotated `w_extrude` tesseract as it exits the intersection plane.* | ![4D Saturn model with concentric hypersphere rings and Titan visible in the YZW view](doc-4d/4d/picts/005.png)<br>*4D Saturn model: concentric hypersphere rings and Titan separated along $W$ in $H_2$.* |
+
+---
+
+## Support & Research Funding
+
+**Annual Funding Goal: $150,000 / year**
+
+`opensc4D` is an independent open-source engineering and scientific visualization effort. Reaching the **$150,000/year** sustainability target enables full-time work on:
+
+- **4D CAD engineering:** Advancing exact hyperplane slicing, new 4D primitives, CSG robustness, and performance across Linux, macOS, and Windows.
+- **Open-source maintenance:** Keeping `opensc4D` clean, documented, tested, and aligned with upstream OpenSCAD releases.
+- **Geometric physics simulations:** Expanding reproducible 4D models, ring-system studies, and curved-trajectory experiments in `examples/4D/`.
+
+### Ways to Support
+
+- **Stellar Network (`XLM` / `USDC` / `ZSOZSO`):**
+  - **Public Address:** `GCEXOW6CRC5E5ZTPRLTSZZIUAJNN6DARIBJK3MYAUQ45X7N4ZYFZPL4O`
+  - **Memo (if you wish...):** `...as You wish...`
+  - **Accepted Assets:** `XLM`, `USDC` (Stellar), `ZSOZSO`, `AQUA`, (any trusted ASSETs on my address...)
+
+*(For research provenance and independent authorship notes, see [NOTICE.md](NOTICE.md) and <https://zsozso.info>.)*
 
 ---
 
@@ -66,7 +87,7 @@ cmake --build build-4d -j$(nproc)
 On Wayland desktops, pass `QT_QPA_PLATFORM=xcb` for GLEW compatibility:
 
 ```bash
-QT_QPA_PLATFORM=xcb ./build-4d/openscad --enable=4d examples/4D/Saturn-Modell-2020-2026-copyright-by-ifinta.scad
+QT_QPA_PLATFORM=xcb ./build-4d/openscad --enable=4d examples/4D/saturn_4d_rings.scad
 ```
 
 ---

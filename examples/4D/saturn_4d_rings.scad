@@ -1,3 +1,16 @@
+// =============================================================================
+// saturn_4d_rings.scad — 4D Saturn Ring System Model
+//
+// Copyright (C) 2020–2026 István Finta (ifinta)
+// License: GNU General Public License v2.0 or later (GPLv2+); see ../../COPYING
+//          and ../../NOTICE.md for full attribution and licensing terms.
+//
+// Provenance:
+//   Conceived in 2020 by István Finta (ifinta) as part of the independent
+//   Vortexledger / Zsozso research line (https://zsozso.info).
+//   Completely independent of third-party libraries such as GUNdb.
+// =============================================================================
+
 // OpenSc4D — 4D Szaturnusz-rendszer: 5 gyűrűs szegecsrendszer + Titán (V1) + Heaven (V2)
 // Ajánlott hipersík-beállítások (alapértelmezett):
 //   V1 (H1): w = 0.00 (X, Y, Z) -> Szaturnusz + gyűrűk + Titán
@@ -6,18 +19,39 @@
 $fn = 24;
 
 // --- PARAMÉTEREK ---
-saturn_r     = 1.1;      // Szaturnusz 4D sugara
-ring_count   = 5;        // Koncentrikus gyűrűk száma
-ring_r_start = 1.85;     // Legbelső gyűrű sugara
-ring_step    = 0.32;     // Gyűrűk közötti távolság (radiális)
-stud_r       = 0.085;    // Egy-egy "szegecs" (4D hipergömb) sugara
-stud_spacing = 0.30;     // Szegecsek közötti ívhossz-távolság (hasonló a gyűrűközökhöz)
+saturn_r     = 1.1;             // Szaturnusz 4D sugara
+hex_r        = 0.42 * saturn_r; // Hatszögletű átjáró sugara (YZ síkban)
+hex_len      = saturn_r + 0.1;  // Átjáró hossza a felszíntől a közös metszősíkig
+hex_slab     = 0.2;             // Keresztirányú vastagság a merőleges 4D tengely mentén
+ring_count   = 5;               // Koncentrikus gyűrűk száma
+ring_r_start = 1.85;            // Legbelső gyűrű sugara
+ring_step    = 0.32;            // Gyűrűk közötti távolság (radiális)
+stud_r       = 0.085;           // Egy-egy "szegecs" (4D hipergömb) sugara
+stud_spacing = 0.30;            // Szegecsek közötti ívhossz-távolság (hasonló a gyűrűközökhöz)
 
-// --- 1. SZATURNUSZ ÉS AZ 5 GYŰRŰ SZEGECSRENDSZERE ---
-// Kisebb 4D dőlésszög (opcionális), hogy mindkét hipersík szépen metssze
-// Központi 4D Szaturnusz
+// --- 1. SZATURNUSZ, HATSZÖGLETŰ ÁTJÁRÓ ÉS AZ 5 GYŰRŰ SZEGECSRENDSZERE ---
+// Közös YZ-síkú szabályos hatszög hasáb (a +X tengely mentén 0-tól hex_len-ig)
+module hex_gateway_x() {
+  w_extrude(hex_slab, center = true)
+    rotate([0, 90, 0])
+      cylinder(h = hex_len, r = hex_r, $fn = 6);
+}
+
+// Központi 4D Szaturnusz a két merőleges hatszögletű átjáró-üreggel:
+//   - Gateway 1: H1 (w=0) térből +X mentén x=0-ig
+//   - Gateway 2: H2 (x=0) térből +W mentén w=0-ig
+//   A közös P = H1 ∩ H2 (YZ) síkban a két akna szabályos hatszögben találkozik.
 color([0.92, 0.78, 0.45])
-hypersphere(r = saturn_r);
+difference() {
+  hypersphere(r = saturn_r);
+
+  // Gateway 1 (H1: w = 0 térben a +X tengely mentén x = 0-ig)
+  hex_gateway_x();
+
+  // Gateway 2 (H2: x = 0 térben a +W tengely mentén w = 0-ig)
+  rotate(90, plane = "xw")
+    hex_gateway_x();
+}
 
 // 5 koncentrikus gyűrű apró 4D hipergömb szegecsekből
 for (ring_i = [0 : ring_count - 1]) {
