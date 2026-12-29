@@ -57,7 +57,7 @@ For the full architectural specification and mathematical conventions, see [open
   - **Memo (if you wish...):** `...as You wish...`
   - **Accepted Assets:** `XLM`, `USDC` (Stellar), `ZSOZSO`, `AQUA`, (any trusted ASSETs on my address...)
 
-*(For research provenance and independent authorship notes, see [NOTICE.md](NOTICE.md) and <https://zsozso.info>.)*
+*(For research provenance and independent authorship notes, see [NOTICE.md](NOTICE.md) and <https://zsozso.info/pre-history/>.)*
 
 ---
 
