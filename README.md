@@ -1,3 +1,80 @@
+> [!NOTE]
+> **Looking for the original 3D OpenSCAD project?** This branch (`opensc4d`) extends OpenSCAD into four-dimensional Euclidean space. For the complete documentation, releases, and history of the original 3D project, visit the upstream [OpenSCAD repository](https://github.com/openscad/openscad). The original upstream README is preserved in full [below](#what-is-openscad).
+
+# opensc4D
+
+**Scriptable solid modeling in 4D Euclidean space $(x, y, z, w)$ — built on OpenSCAD, viewed like an engineer.**
+
+---
+
+## The Story of opensc4D
+
+**opensc4D** was born from a simple frustration and a classic engineering instinct. As a Mechanical Engineer trained in **Descriptive Geometry** (Monge-style multi-view projection), looking at 4D objects through tangled 4D-to-2D wireframe projections never felt solid enough to reason about geometry, clearances, or physical motion. On a flat 2D monitor, a hypercube projected into overlapping edges hides more than it reveals.
+
+Monge taught engineers to understand complex 3D forms not by guessing at a single flat shadow, but by pairing exact, orthogonal views that share a common geometric reference. **opensc4D** brings that exact discipline to four dimensions `(x, y, z, w)`:
+
+- **Two exact 3D hyperplane slices ($H_1$ and $H_2$):** Rather than collapsing the fourth dimension into a confusing wireframe, opensc4D cuts the 4D scene with two arbitrary oriented 3D hyperplanes ($H_1: \mathbf{n}_1 \cdot \mathbf{x} = d_1$ and $H_2: \mathbf{n}_2 \cdot \mathbf{x} = d_2$). Each slice is a full, solid 3D world evaluated by OpenSCAD's proven **Manifold** (F6) and **OpenCSG** (F5) engines—complete with proper CSG booleans, lighting, shading, and solid cross-sections.
+- **One exact 2D planar intersection ($P = H_1 \cap H_2$):** Just as Monge's views meet along a fold line, a third orthographic viewport renders the exact 2D plane where both hyperplanes intersect. Computed directly from the 3D slice by cutting along the trace of $H_2$ inside $H_1$, it ties both 3D worlds together—and guarantees mathematical consistency between them.
+- **An *Exact Slice-First* architecture:** Every transformation is pushed straight down to the leaves in 4D space before slicing into 3D. CSG operations (`union`, `difference`, `intersection`) then execute reliably in 3D with OpenSCAD's existing kernels. No fragile 4D OpenGL pipeline, no lossy wireframes—just crisp, watertight solid geometry.
+
+**opensc4D** was built iteratively in focused phases, carefully isolated behind `-DENABLE_4D=ON` and `--enable=4d` so upstream OpenSCAD remains intact:
+
+1. **4D Linear Algebra & Language Foundation:** $5 \times 5$ homogeneous affine transformations (`Transform4d`), all 6 canonical Givens plane rotations (`rotate(a, plane="xw")` and ordered plane lists like `rotate([[a1, "xw"], [a2, "yz"]])`), 4-component `translate` / `scale` / `mirror`, and `5×5` `multmatrix` support.
+2. **4D Primitives & Slice-First Kernel:** Dimension-aware geometry evaluation powering native 4D solids—including `cube([x, y, z, w])`, `w_extrude`, `hypersphere`, `spherinder`, `duocylinder`, and `polytope4`—plus tetrahedral boundary slicing and exact prism cross-sections.
+3. **Live 3-Viewport Qt6 Interface:** A synchronized workspace uniting the two 3D hyperplane views ($H_1$, $H_2$), the locked 2D intersection canvas ($P = H_1 \cap H_2$), and interactive hyperplane controls—turning the screen into a live laboratory for modeling and testing physical and geometric hypotheses, such as 4D ring systems and curved trajectories.
+
+```scad
+// Run with --enable=4d
+rotate(30, plane="xw")
+  cube([2, 2, 2, 2], center=true);
+```
+
+For the full architectural specification and mathematical conventions, see [opensc4D_architecture_plan.md](docs/4d/opensc4D_architecture_plan.md).
+
+### Gallery
+
+| | |
+| :---: | :---: |
+| ![30-degree XW-rotated tesseract in opensc4D's three-viewport layout with the 4D Hyperplanes dock](doc-4d/4d/picts/000.png)<br>*First MVP render: a 30° XW-rotated tesseract across $H_1$ `(X,Y,Z)`, $H_2$ `(Y,Z,W)`, and $P = H_1 \cap H_2$ `(Y,Z)`.* | ![First working three-viewport 4D CAD render milestone](doc-4d/4d/picts/001.png)<br>*First milestone: celebrating the live three-viewport 4D hyperplane renderer.* |
+| ![4D hypersphere planet core surrounded by a tilted duocylinder ring difference](doc-4d/4d/picts/002.png)<br>*Experiment 1: a `hypersphere` core with a `duocylinder` ring difference rotated in `xw` and `yw`.* | ![Stepped 4D spherinder gravity well intersected by a tilted w_extrude light ray](doc-4d/4d/picts/003.png)<br>*Experiment 2: a stepped `spherinder` gravity well with a tilted `w_extrude` ray at $w = -1.92$.* |
+| ![w_extrude tesseract sliced at x = -1.26 showing a thin slab cross-section in V2](doc-4d/4d/picts/004.png)<br>*Sweeping $H_2$ to $x = -1.26$ on a 30° XW-rotated `w_extrude` tesseract as it exits the intersection plane.* | ![4D Saturn model with concentric hypersphere rings and Titan visible in the YZW view](doc-4d/4d/picts/005.png)<br>*4D Saturn model: concentric hypersphere rings and Titan separated along $W$ in $H_2$.* |
+
+---
+
+## Building & Running on Linux (Debian Trixie / Qt6)
+
+opensc4D builds natively with CMake and Qt6—no Docker required.
+
+### 1. Initialize Submodules & Install Dependencies
+
+```bash
+git submodule update --init --recursive
+./scripts/uni-get-dependencies.sh qt6
+```
+
+*(Run the dependency script with `sudo` or root privileges so your package manager can install the required Qt6 and build libraries.)*
+
+### 2. Configure & Build Natively
+
+```bash
+cmake -B build-4d -DCMAKE_BUILD_TYPE=Release -DEXPERIMENTAL=1 -DENABLE_4D=ON -DUSE_QT6=ON
+cmake --build build-4d -j$(nproc)
+```
+
+### 3. Launch the 4D GUI
+
+On Wayland desktops, pass `QT_QPA_PLATFORM=xcb` for GLEW compatibility:
+
+```bash
+QT_QPA_PLATFORM=xcb ./build-4d/openscad --enable=4d examples/4D/Saturn-Modell-2020-2026-copyright-by-ifinta.scad
+```
+
+---
+
+## Upstream OpenSCAD README
+
+The original OpenSCAD documentation is preserved below for reference.
+
 [![GitHub (master)](https://img.shields.io/github/checks-status/openscad/openscad/master.svg?logo=github&label=build&logoColor=black&colorA=f9d72c&style=plastic)](https://github.com/openscad/openscad/actions)
 [![CircleCI (master)](https://img.shields.io/circleci/project/github/openscad/openscad/master.svg?logo=circleci&logoColor=black&colorA=f9d72c&style=plastic)](https://circleci.com/gh/openscad/openscad/tree/master)
 [![Coverity Scan](https://img.shields.io/coverity/scan/2510.svg?colorA=f9d72c&logoColor=black&style=plastic)](https://scan.coverity.com/projects/2510)
