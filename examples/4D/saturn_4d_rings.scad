@@ -7,8 +7,7 @@
 //
 // Provenance:
 //   Conceived in 2020 by István Finta (ifinta) as part of the independent
-//   Vortexledger / Zsozso research line (https://zsozso.info).
-//   Completely independent of third-party libraries such as GUNdb.
+//   Vortexledger / Zsozso research line (https://zsozso.info/pre-history/).
 // =============================================================================
 
 // OpenSc4D — 4D Szaturnusz Three-World Gateway System

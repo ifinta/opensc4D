@@ -38,17 +38,9 @@ The 4D scientific models, geometric simulations, conceptual frameworks, and docu
 
 were originally conceived in **2020** by **István Finta (`ifinta`)** as part of the independent **Vortexledger** research line (<https://zsozso.info/pre-history/>).
 
-**Statement of Independence:** These models, mathematical hypotheses, and research concepts were developed independently of any other projects, research, ... and retain their original authorship and provenance by ifinta on bitcointalk.org or ifinta66 on twitter/X at 2020:
+**Statement of Independence:** These models, mathematical hypotheses, and research concepts were developed independently of any other projects, research, ... and retain their original authorship and provenance by ifinta on bitcointalk.org or ifinta66 on twitter/X at 2020.
 
-Copyright 2020-2026 István Finta
-
-This product includes software developed by István Finta.
-
-The architecture, the changes in the original openscad and critical 4D logic and 
-modells of this project are the results of human-led AI-assisted engineering. 
-This unique workflow ensures industrial-grade reliability and accelerated development.
+The architecture, the changes in the original openscad and critical 4D logic and modells of this project are the results of human-led AI - assisted engineering. This unique workflow ensures industrial-grade reliability and accelerated development.
 
 Collaboration Acknowledgements:
-- This software was developed (modded as usual a little by ifinta) with 
-  the assistance of AI-pair programming technologies, including Google Search AI, 
-  Google Gemini, Antigravity with Opus 5.5, Gemini Carbon and Helium modells.
+- This software-change was developed with the assistance of AI-pair programming technologies, including Google Search AI, Google Gemini, Antigravity with Opus 5.5, Gemini Carbon and Helium modells.
