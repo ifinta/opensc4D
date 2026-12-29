@@ -39,6 +39,9 @@ hex_slab     = 0.2;             // Keresztirányú vastagság a merőleges 4D te
 south_r      = 0.36 * saturn_r; // Déli háromszögletű átjáró sugara (YZ síkban -> Hell)
 south_len    = saturn_r + 0.1;  // Déli átjáró hossza a felszíntől a H1 ∩ H3 síkig
 south_slab   = 0.2;             // Keresztirányú vastagság a merőleges 4D tengely mentén
+bulkhead_pos = 0.16;            // Portálzáró fal pozíciója közvetlenül a metszősík előtt
+bulkhead_t   = 0.06;            // Portálzáró fal vastagsága (optikai elválasztás a 3D szeletben)
+label_depth  = 0.025;           // Domborított 3D felirat kiemelkedése
 ring_count   = 5;               // Koncentrikus gyűrűk száma
 ring_r_start = 1.85;            // Legbelső gyűrű sugara
 ring_step    = 0.32;            // Gyűrűk közötti távolság (radiális)
@@ -86,6 +89,67 @@ difference() {
   rotate(45, plane = "xw")
     tri_gateway_neg_x();
 }
+
+// --- 1b. PORTÁLZÁRÓ FALAK ÉS 3D FELIRATOK ---
+// Mivel az opensc4D az egyes 3D hipersík-szeleteken a szabványos 3D renderert használja
+// (nem 4D sugárkövetőt), a teljesen átmenő üreg a másik 3D tér helyett ugyanannak a
+// szeletnek az ellenkező oldalát mutatná. Ezért minden átjáró alján vékony zárótárcsa
+// (bulkhead) és kifelé néző, domborított 3D útirányjelző felirat zárja le az aknát.
+//
+// A bulkhead_pos = 0.16 távolság miatt egyik zárófal sem lóg át a másik két hipersíkba.
+module portal_bulkhead_pos_x(label, r, fn_sides, plate_col, text_col, txt_size = 0.085, txt_z = 0) {
+  w_extrude(hex_slab, center = true) {
+    color(plate_col)
+      translate([bulkhead_pos, 0, 0])
+        rotate([0, 90, 0])
+          cylinder(h = bulkhead_t, r = r, $fn = fn_sides);
+
+    color(text_col)
+      translate([bulkhead_pos + bulkhead_t, 0, txt_z])
+        rotate([90, 0, 90])
+          linear_extrude(height = label_depth)
+            text(label, size = txt_size, halign = "center", valign = "center",
+                 font = "Liberation Sans:style=Bold");
+  }
+}
+
+module portal_bulkhead_neg_x(label, r, fn_sides, plate_col, text_col, txt_size = 0.062, txt_z = -0.05) {
+  w_extrude(south_slab, center = true) {
+    color(plate_col)
+      translate([-bulkhead_pos, 0, 0])
+        rotate([0, -90, 0])
+          cylinder(h = bulkhead_t, r = r, $fn = fn_sides);
+
+    color(text_col)
+      translate([-(bulkhead_pos + bulkhead_t), 0, txt_z])
+        rotate([90, 0, -90])
+          linear_extrude(height = label_depth)
+            text(label, size = txt_size, halign = "center", valign = "center",
+                 font = "Liberation Sans:style=Bold");
+  }
+}
+
+// H1 (w = 0): Északi hatszögletű akna (+X) -> HEAVEN
+portal_bulkhead_pos_x("-> HEAVEN", hex_r + 0.02, 6,
+                      [0.10, 0.32, 0.36], [0.88, 0.98, 1.0],
+                      txt_size = 0.085, txt_z = 0);
+
+// H1 (w = 0): Déli háromszögletű akna (-X) -> HELL
+portal_bulkhead_neg_x("-> HELL", south_r + 0.02, 3,
+                      [0.38, 0.06, 0.03], [1.0, 0.65, 0.12],
+                      txt_size = 0.065, txt_z = -0.05);
+
+// H2 (x = 0): Északi hatszögletű akna (+W) -> TITAN (vissza a világunkba)
+rotate(90, plane = "xw")
+  portal_bulkhead_pos_x("-> TITAN", hex_r + 0.02, 6,
+                        [0.28, 0.18, 0.09], [0.98, 0.94, 0.82],
+                        txt_size = 0.095, txt_z = 0);
+
+// H3 (x = w, 45° XW): Déli háromszögletű akna (-X/-W) -> TITAN (vissza a világunkba)
+rotate(45, plane = "xw")
+  portal_bulkhead_neg_x("-> TITAN", south_r + 0.02, 3,
+                        [0.28, 0.18, 0.09], [0.98, 0.94, 0.82],
+                        txt_size = 0.060, txt_z = -0.05);
 
 // 5 koncentrikus gyűrű apró 4D hipergömb szegecsekből
 for (ring_i = [0 : ring_count - 1]) {

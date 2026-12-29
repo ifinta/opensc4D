@@ -36,11 +36,11 @@ The 4D scientific models, geometric simulations, conceptual frameworks, and docu
 - `examples/4D/`
 - `doc-4d/`
 
-were originally conceived in **2020** by **István Finta (`ifinta`)** as part of the independent **Vortexledger** research line (<https://zsozso.info/pre-history/>).
+were originally conceived in **2020** by **István Finta** (`ifinta` on bitcointalk.org / `ifinta66` on X/Twitter) as part of the independent **Vortexledger / Zsozso** research line (<https://zsozso.info/pre-history/>).
 
-**Statement of Independence:** These models, mathematical hypotheses, and research concepts were developed independently of any other projects, research, ... and retain their original authorship and provenance by ifinta on bitcointalk.org or ifinta66 on twitter/X at 2020.
+**Statement of Independence:** These models, mathematical hypotheses, and research concepts were developed independently of third-party projects, libraries, and prior external research, and retain their original 2020 authorship and provenance by **István Finta** (`ifinta` / `ifinta66`).
 
-The architecture, the changes in the original openscad and critical 4D logic and modells of this project are the results of human-led AI - assisted engineering. This unique workflow ensures industrial-grade reliability and accelerated development.
+The architecture, changes to upstream OpenSCAD, and core 4D logic and models in this project are the result of **human-led, AI-assisted engineering**—combining human design direction, selection, and mathematical modeling with rigorous verification and accelerated implementation.
 
-Collaboration Acknowledgements:
-- This software-change was developed with the assistance of AI-pair programming technologies, including Google Search AI, Google Gemini, Antigravity with Opus 5.5, Gemini Carbon and Helium modells.
+**Collaboration Acknowledgements:**
+- This software extension was developed with the assistance of AI pair-programming technologies, including Google Search AI, Google Gemini, and Antigravity (using Claude Opus, Gemini Carbon, and Gemini Helium models).

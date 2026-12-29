@@ -29,7 +29,7 @@ rotate(30, plane="xw")
   cube([2, 2, 2, 2], center=true);
 ```
 
-For the full architectural specification and mathematical conventions, see [opensc4D_architecture_plan.md](doc-4d/4d/opensc4D_architecture_plan.md). Attribution and provenance details are documented in [NOTICE.md](NOTICE.md).
+For the full architectural specification and mathematical conventions, see [opensc4D_architecture_plan.md](doc-4d/4d/opensc4D_architecture_plan.md). Licensing (**GPLv2+** with the CGAL linking exception preserved in [COPYING](COPYING)) and provenance details are documented in [NOTICE.md](NOTICE.md).
 
 ### Gallery
 
@@ -37,13 +37,13 @@ For the full architectural specification and mathematical conventions, see [open
 | :---: | :---: |
 | ![30-degree XW-rotated tesseract in opensc4D's three-viewport layout with the 4D Hyperplanes dock](doc-4d/4d/picts/000.png)<br>*First MVP render: a 30° XW-rotated tesseract across $H_1$ `(X,Y,Z)`, $H_2$ `(Y,Z,W)`, and $P = H_1 \cap H_2$ `(Y,Z)`.* | ![First working three-viewport 4D CAD render milestone](doc-4d/4d/picts/001.png)<br>*First milestone: celebrating the live three-viewport 4D hyperplane renderer.* |
 | ![4D hypersphere planet core surrounded by a tilted duocylinder ring difference](doc-4d/4d/picts/002.png)<br>*Experiment 1: a `hypersphere` core with a `duocylinder` ring difference rotated in `xw` and `yw`.* | ![Stepped 4D spherinder gravity well intersected by a tilted w_extrude light ray](doc-4d/4d/picts/003.png)<br>*Experiment 2: a stepped `spherinder` gravity well with a tilted `w_extrude` ray at $w = -1.92$.* |
-| ![w_extrude tesseract sliced at x = -1.26 showing a thin slab cross-section in V2](doc-4d/4d/picts/004.png)<br>*Sweeping $H_2$ to $x = -1.26$ on a 30° XW-rotated `w_extrude` tesseract as it exits the intersection plane.* | ![4D Saturn model with concentric hypersphere rings and Titan visible in the YZW view](doc-4d/4d/picts/005.png)<br>*4D Saturn model: concentric hypersphere rings and Titan separated along $W$ in $H_2$.* |
+| ![w_extrude tesseract sliced at x = -1.26 showing a thin slab cross-section in V2](doc-4d/4d/picts/004.png)<br>*Sweeping $H_2$ to $x = -1.26$ on a 30° XW-rotated `w_extrude` tesseract as it exits the intersection plane.* | ![4D Saturn model with concentric hypersphere rings, Titan in H1, and Heaven in H2](doc-4d/4d/picts/005.png)<br>*4D Saturn model: concentric hypersphere rings, Titan along $X$ in $H_1$, and Heaven separated along $W$ in $H_2$.* |
 
 ---
 
 ## Support & Research Funding
 
-**Please, support, fund my work:**
+**Support independent development:**
 
 `opensc4D` is an independent open-source engineering and scientific visualization effort:
 
@@ -54,8 +54,8 @@ For the full architectural specification and mathematical conventions, see [open
 
 - **Stellar Network (`XLM` / `USDC` / `ZSOZSO`):**
   - **Public Address:** `GCEXOW6CRC5E5ZTPRLTSZZIUAJNN6DARIBJK3MYAUQ45X7N4ZYFZPL4O`
-  - **Memo (if you wish...):** `...as You wish...`
-  - **Accepted Assets:** `XLM`, `USDC` (Stellar), `ZSOZSO`, `AQUA`, (any trusted ASSETs on my address...)
+  - **Memo:** Optional
+  - **Accepted Assets:** `XLM`, `USDC` (Stellar), `ZSOZSO`, `AQUA`, and any trusted Stellar asset.
 
 *(For research provenance and independent authorship notes, see [NOTICE.md](NOTICE.md) and <https://zsozso.info/pre-history/>.)*
 
@@ -88,6 +88,17 @@ On Wayland desktops, pass `QT_QPA_PLATFORM=xcb` for GLEW compatibility:
 ```bash
 QT_QPA_PLATFORM=xcb ./build-4d/openscad --enable=4d examples/4D/saturn_4d_rings.scad
 ```
+
+---
+
+## Known Limitations & Architectural Trade-offs
+
+- **3D Ray-Tracing / Portal Trade-off:** `opensc4D` intentionally reuses OpenSCAD's standard 3D renderer (`OpenCSG` / `Manifold`) on individual 3D hyperplane slices rather than implementing a full 4D ray-tracer. This keeps the codebase clean, fast, and aligned with upstream OpenSCAD, at the cost of one visual limitation: light rays stay inside the currently viewed 3D slice. Looking straight through a hollow cavity that reaches the `H₁ ∩ H₂` intersection plane reveals the *opposite side of the same 3D slice* (for example, seeing Titan through a through-tunnel in `H₁`) instead of rendering light rays crossing into the adjacent 3D hyperplane (such as seeing *Heaven* or *Hell*).
+  - In `examples/4D/saturn_4d_rings.scad`, each polar gateway shaft is therefore sealed just before the intersection plane with a thin, labeled portal bulkhead (`"-> HEAVEN"`, `"-> HELL"`, `"-> TITAN"`) facing outward up the shaft.
+
+| | |
+| :---: | :---: |
+| ![Sealed South Triangular Gateway in H1 (-> HELL) and H3 (-> TITAN) with the volcanic Hell planet visible](doc-4d/4d/picts/006.png)<br>*South Triangular Gateway (`$fn = 3`): sealed `-> HELL` bulkhead in $H_1$ (`w = 0`) and `-> TITAN` bulkhead in $H_3$ (`-0.71x + 0.71w = 0`) alongside the volcanic Hell planet.* | ![Sealed North Hexagonal Gateway in H1 (-> HEAVEN) and H2 (-> TITAN) with Heaven visible](doc-4d/4d/picts/007.png)<br>*North Hexagonal Gateway (`$fn = 6`): sealed `-> HEAVEN` bulkhead in $H_1$ (`w = 0`) and `-> TITAN` bulkhead in $H_2$ (`x = 0`) alongside Heaven.* |
 
 ---
 
