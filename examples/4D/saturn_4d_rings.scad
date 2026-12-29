@@ -11,46 +11,81 @@
 //   Completely independent of third-party libraries such as GUNdb.
 // =============================================================================
 
-// OpenSc4D — 4D Szaturnusz-rendszer: 5 gyűrűs szegecsrendszer + Titán (V1) + Heaven (V2)
-// Ajánlott hipersík-beállítások (alapértelmezett):
-//   V1 (H1): w = 0.00 (X, Y, Z) -> Szaturnusz + gyűrűk + Titán
-//   V2 (H2): x = 0.00 (Y, Z, W) -> Szaturnusz + gyűrűk + Heaven
+// OpenSc4D — 4D Szaturnusz Three-World Gateway System
+// 5-ring stud system + Titan (H1) + Heaven (H2) + Hell (H3)
+//
+// Recommended hyperplane settings:
+//   H1 (Our World): w = 0.00 (X, Y, Z) -> n = (0, 0, 0, 1), d = 0
+//                   Saturn + rings + Titan + North Hex & South Tri gateways
+//   H2 (Heaven):    x = 0.00 (Y, Z, W) -> n = (1, 0, 0, 0), d = 0
+//                   Saturn + rings + Heaven (North Hex gateway continues along +W)
+//   H3 (Hell):      x = w    (tilted 45° in XW) -> n = (-0.70710678, 0, 0, 0.70710678), d = 0
+//                   Saturn + rings + Hell (South Tri gateway continues along -X/-W diagonal)
+//
+// Navigation Principle:
+//   An approaching ship immediately distinguishes the two polar gateways inside
+//   Saturn's shared YZ intersection zone:
+//     - North Hexagonal Gateway ($fn = 6, +X -> +W) leads to Heaven (H2: x = 0).
+//     - South Triangular Gateway ($fn = 3, -X -> -X/-W 45° XW) leads to Hell (H3: x = w).
+//   To an external 3D observer locked inside H1, the ship simply appears to
+//   vanish into the gas giant.
 
 $fn = 24;
 
 // --- PARAMÉTEREK ---
 saturn_r     = 1.1;             // Szaturnusz 4D sugara
-hex_r        = 0.42 * saturn_r; // Hatszögletű átjáró sugara (YZ síkban)
-hex_len      = saturn_r + 0.1;  // Átjáró hossza a felszíntől a közös metszősíkig
+hex_r        = 0.42 * saturn_r; // Északi hatszögletű átjáró sugara (YZ síkban -> Heaven)
+hex_len      = saturn_r + 0.1;  // Északi átjáró hossza a felszíntől a közös metszősíkig
 hex_slab     = 0.2;             // Keresztirányú vastagság a merőleges 4D tengely mentén
+south_r      = 0.36 * saturn_r; // Déli háromszögletű átjáró sugara (YZ síkban -> Hell)
+south_len    = saturn_r + 0.1;  // Déli átjáró hossza a felszíntől a H1 ∩ H3 síkig
+south_slab   = 0.2;             // Keresztirányú vastagság a merőleges 4D tengely mentén
 ring_count   = 5;               // Koncentrikus gyűrűk száma
 ring_r_start = 1.85;            // Legbelső gyűrű sugara
 ring_step    = 0.32;            // Gyűrűk közötti távolság (radiális)
 stud_r       = 0.085;           // Egy-egy "szegecs" (4D hipergömb) sugara
 stud_spacing = 0.30;            // Szegecsek közötti ívhossz-távolság (hasonló a gyűrűközökhöz)
 
-// --- 1. SZATURNUSZ, HATSZÖGLETŰ ÁTJÁRÓ ÉS AZ 5 GYŰRŰ SZEGECSRENDSZERE ---
-// Közös YZ-síkú szabályos hatszög hasáb (a +X tengely mentén 0-tól hex_len-ig)
+// --- 1. SZATURNUSZ, POLÁRIS ÁTJÁRÓK ÉS AZ 5 GYŰRŰ SZEGECSRENDSZERE ---
+// Északi (Heaven) YZ-síkú szabályos hatszög hasáb (+X tengely mentén 0-tól hex_len-ig)
 module hex_gateway_x() {
   w_extrude(hex_slab, center = true)
     rotate([0, 90, 0])
       cylinder(h = hex_len, r = hex_r, $fn = 6);
 }
 
-// Központi 4D Szaturnusz a két merőleges hatszögletű átjáró-üreggel:
-//   - Gateway 1: H1 (w=0) térből +X mentén x=0-ig
-//   - Gateway 2: H2 (x=0) térből +W mentén w=0-ig
-//   A közös P = H1 ∩ H2 (YZ) síkban a két akna szabályos hatszögben találkozik.
+// Déli (Hell) YZ-síkú szabályos háromszög hasáb (-X tengely mentén 0-tól -south_len-ig)
+module tri_gateway_neg_x() {
+  w_extrude(south_slab, center = true)
+    rotate([0, -90, 0])
+      cylinder(h = south_len, r = south_r, $fn = 3);
+}
+
+// Központi 4D Szaturnusz a két jól megkülönböztethető poláris átjáró-üreggel:
+//   - North Hexagonal Gateway (Heaven): H1 (w=0) térből +X mentén x=0-ig,
+//     majd H2 (x=0) térből +W mentén w=0-ig.
+//   - South Triangular Gateway (Hell): H1 (w=0) térből -X mentén x=0-ig,
+//     majd H3 (x=w, 45° XW) térből a (-X,-W) átló mentén a H1 ∩ H3 (YZ) síkig.
+// Navigációs elv: a közeledő űrhajó azonnal megkülönbözteti a hatszögletű
+// (Heaven) és a háromszögletű (Hell) bejáratot; a külső 3D megfigyelő csak
+// annyit lát, hogy a hajó eltűnik a gázóriás belsejében.
 color([0.92, 0.78, 0.45])
 difference() {
   hypersphere(r = saturn_r);
 
-  // Gateway 1 (H1: w = 0 térben a +X tengely mentén x = 0-ig)
+  // North Gateway 1 (H1: w = 0 térben a +X tengely mentén x = 0-ig)
   hex_gateway_x();
 
-  // Gateway 2 (H2: x = 0 térben a +W tengely mentén w = 0-ig)
+  // North Gateway 2 (H2: x = 0 térben a +W tengely mentén w = 0-ig)
   rotate(90, plane = "xw")
     hex_gateway_x();
+
+  // South Gateway 1 (H1: w = 0 térben a -X tengely mentén x = 0-ig)
+  tri_gateway_neg_x();
+
+  // South Gateway 2 (H3: x = w, 45° XW térben a -X/-W átló mentén a H1 ∩ H3 síkig)
+  rotate(45, plane = "xw")
+    tri_gateway_neg_x();
 }
 
 // 5 koncentrikus gyűrű apró 4D hipergömb szegecsekből
@@ -127,3 +162,33 @@ module heaven_4d() {
 
 translate([0.0, -1.6, 0.4, 3.8])
   heaven_4d();
+
+// --- 4. HELL (Csak a H3: x = w, 45° XW hipersíkban látható!) ---
+// A [-2.6, -1.8, -0.5, -2.6] koordináta pontosan a H3 (n = [-sin45°,0,0,cos45°], d = 0)
+// síkon fekszik, miközben messze van mind a w = 0 (H1), mind az x = 0 (H2) tértől.
+module hell_4d() {
+  r_hell = 0.50;
+  // Vulkanikus, mély kárminvörös / magma-narancs test
+  color([0.58, 0.10, 0.04])
+    hypersphere(r = r_hell);
+
+  // Izzó sárga-narancs lávarepedés-foltok (a H3: d_x = d_w sík mentén elhelyezve)
+  hell_spots = [
+    [ 0.45,  0.55,  0.55,  0.45],
+    [-0.52,  0.42, -0.53, -0.52],
+    [ 0.35, -0.72,  0.48,  0.35],
+    [-0.48, -0.50, -0.54, -0.48],
+    [ 0.60, -0.35, -0.38,  0.60],
+    [-0.30,  0.68, -0.59, -0.30],
+    [ 0.20, -0.15,  0.94,  0.20]
+  ];
+  color([1.0, 0.58, 0.06])
+    for (d = hell_spots) {
+      len = norm(d);
+      translate((d / len) * (r_hell * 0.92))
+        hypersphere(r = 0.09);
+    }
+}
+
+translate([-2.6, -1.8, -0.5, -2.6])
+  hell_4d();
