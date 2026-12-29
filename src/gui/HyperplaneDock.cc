@@ -337,6 +337,7 @@ void HyperplaneDock::resetDefaults()
   if (v3SourceH1Radio_) v3SourceH1Radio_->setEnabled(true);
   if (v3SourceH2Radio_) v3SourceH2Radio_->setEnabled(true);
   if (v3FlipCheck_) v3FlipCheck_->setChecked(false);
+  if (v3AutoFlipCheck_) v3AutoFlipCheck_->setChecked(true);
   if (v3CrossOverCheck_) v3CrossOverCheck_->setChecked(false);
   if (v3OffsetSpin_) v3OffsetSpin_->setValue(0.0);
   syncV3SliderFromSpin();
@@ -370,11 +371,19 @@ QWidget *HyperplaneDock::buildV3CutBox()
   srcRow->addWidget(v3FlipCheck_);
   vbox->addLayout(srcRow);
 
-  // Row 2: Portal cross-over toggle
+  // Row 2: Portal cross-over & auto-flip toggles
   v3CrossOverCheck_ = new QCheckBox(tr("Cross into other world at 0"), v3GroupBox_);
   v3CrossOverCheck_->setToolTip(
-    tr("When enabled, offset ≤ 0 cuts inside H₁ and offset > 0 crosses seamlessly into H₂."));
+    tr("Unfolds across the P = H₁ ∩ H₂ hinge: offset ≤ 0 cuts +m in H₁ at −offset, "
+       "and offset > 0 cuts +m in H₂ at +offset."));
   vbox->addWidget(v3CrossOverCheck_);
+
+  v3AutoFlipCheck_ = new QCheckBox(tr("Auto-flip view toward portal (< 0)"), v3GroupBox_);
+  v3AutoFlipCheck_->setChecked(true);
+  v3AutoFlipCheck_->setToolTip(
+    tr("When effective offset < 0, automatically views from the −m approach side toward the "
+       "portal (effectiveFlipView = flipView ⊕ (effectiveOffset < 0))."));
+  vbox->addWidget(v3AutoFlipCheck_);
 
   // Row 3: Offset spinbox + snap-to-zero button
   auto *offRow = new QHBoxLayout();
@@ -426,6 +435,7 @@ QWidget *HyperplaneDock::buildV3CutBox()
   connect(v3SourceH1Radio_, &QRadioButton::toggled, this, [this](bool) { onV3ControlsChanged(); });
   connect(v3SourceH2Radio_, &QRadioButton::toggled, this, [this](bool) { onV3ControlsChanged(); });
   connect(v3FlipCheck_, &QCheckBox::toggled, this, [this](bool) { onV3ControlsChanged(); });
+  connect(v3AutoFlipCheck_, &QCheckBox::toggled, this, [this](bool) { onV3ControlsChanged(); });
   connect(v3CrossOverCheck_, &QCheckBox::toggled, this, [this](bool) { onV3ControlsChanged(); });
   connect(v3OffsetSpin_, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
           [this](double) { onV3ControlsChanged(); });
@@ -448,6 +458,7 @@ void HyperplaneDock::setV3CutParams(const four::V3CutParams& params, bool emitSi
   if (v3SourceH1Radio_) v3SourceH1Radio_->setEnabled(!v3_.crossOver);
   if (v3SourceH2Radio_) v3SourceH2Radio_->setEnabled(!v3_.crossOver);
   if (v3FlipCheck_) v3FlipCheck_->setChecked(v3_.flipView);
+  if (v3AutoFlipCheck_) v3AutoFlipCheck_->setChecked(v3_.autoFlipTowardPortal);
   if (v3CrossOverCheck_) v3CrossOverCheck_->setChecked(v3_.crossOver);
   if (v3OffsetSpin_) v3OffsetSpin_->setValue(v3_.offset);
   syncV3SliderFromSpin();
@@ -534,6 +545,7 @@ void HyperplaneDock::onV3ControlsChanged()
     v3_.source = v3SourceH2Radio_->isChecked() ? four::CutSource::H2 : four::CutSource::H1;
   }
   if (v3FlipCheck_) v3_.flipView = v3FlipCheck_->isChecked();
+  if (v3AutoFlipCheck_) v3_.autoFlipTowardPortal = v3AutoFlipCheck_->isChecked();
   if (v3CrossOverCheck_) v3_.crossOver = v3CrossOverCheck_->isChecked();
   if (v3OffsetSpin_) v3_.offset = v3OffsetSpin_->value();
 
@@ -561,12 +573,13 @@ void HyperplaneDock::updateStatusLabels()
   if (v3StatusLabel_) {
     const four::CutSource eff = v3_.effectiveSource();
     const QString srcText = (eff == four::CutSource::H1) ? tr("H₁") : tr("H₂");
-    const double dispOff = (std::abs(v3_.offset) < 5e-4) ? 0.0 : v3_.offset;
+    const double effOff = v3_.effectiveOffset();
+    const double dispOff = (std::abs(effOff) < 5e-4) ? 0.0 : effOff;
     const QString offText =
       QString("%1%2").arg(dispOff >= 0.0 ? "+" : "", QString::number(dispOff, 'f', 3));
     QString text = tr("Active: %1%2, offset = %3")
                      .arg(srcText, v3_.crossOver ? tr(" (portal)") : QString(), offText);
-    if (v3_.flipView) text += tr(", flipped");
+    if (v3_.effectiveFlipView()) text += tr(", flipped");
     v3StatusLabel_->setText(text);
   }
 }

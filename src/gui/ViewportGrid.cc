@@ -352,7 +352,9 @@ QString ViewportGrid::updateHyperplaneInfo(const Hyperplane4& h1, const Hyperpla
   label2_->setText(tr("V2 — H₂: %1  (%2)").arg(eq2, ax2));
 
   if (cut.has_value()) {
-    const auto labels3 = cutAxisLabels(*cut, v3.flipView);
+    const bool effFlip = v3.effectiveFlipView();
+    const double effOff = v3.effectiveOffset();
+    const auto labels3 = cutAxisLabels(*cut, effFlip);
     if (view3_) {
       view3_->setAxisLabels(labels3);
       view3_->update();
@@ -360,10 +362,10 @@ QString ViewportGrid::updateHyperplaneInfo(const Hyperplane4& h1, const Hyperpla
     const QString ax3 = formatAxesTuple(labels3, 2);
     const QString srcName = (v3.effectiveSource() == four::CutSource::H1) ? tr("H₁") : tr("H₂");
     const QString portalTag = v3.crossOver ? QString::fromUtf8(" ⇄") : QString();
-    const double dispOff = (std::abs(v3.offset) < 5e-4) ? 0.0 : v3.offset;
+    const double dispOff = (std::abs(effOff) < 5e-4) ? 0.0 : effOff;
     const QString offText =
       QString("%1%2").arg(dispOff >= 0.0 ? "+" : "", QString::number(dispOff, 'f', 2));
-    const QString flipTag = v3.flipView ? tr(", flipped") : QString();
+    const QString flipTag = effFlip ? tr(", flipped") : QString();
 
     label3_->setText(tr("V3 — P = H₁ ∩ H₂  [in %1%2, offset = %3%4]  (%5)")
                        .arg(srcName, portalTag, offText, flipTag, ax3));

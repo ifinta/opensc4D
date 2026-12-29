@@ -138,4 +138,20 @@ std::shared_ptr<const Polygon2d> cutSlice(const std::shared_ptr<const Geometry>&
   return slice3DAtZ0(geom3, T);
 }
 
+std::shared_ptr<const Polygon2d> cutSlice(const std::shared_ptr<const Geometry>& g1,
+                                          const std::shared_ptr<const Geometry>& g2,
+                                          const Hyperplane4& h1, const Hyperplane4& h2,
+                                          const V3CutParams& params)
+{
+  return cutSlice(g1, g2, h1, h2, params.effectiveSource(), params.effectiveOffset(),
+                  params.effectiveFlipView());
+}
+
+std::shared_ptr<const Polygon2d> cutSlice(const std::shared_ptr<const Geometry>& geom3,
+                                          const HyperFrame& sourceFrame, const CutFrame& cut,
+                                          const V3CutParams& params)
+{
+  return cutSlice(geom3, sourceFrame, cut, params.effectiveOffset(), params.effectiveFlipView());
+}
+
 }  // namespace four

@@ -116,7 +116,7 @@ public slots:
           }
         }
 
-        poly2d = four::cutSlice(g1, g2, h1, h2, v3.effectiveSource(), v3.offset, v3.flipView);
+        poly2d = four::cutSlice(g1, g2, h1, h2, v3);
       }
     } catch (const ProgressCancelException&) {
       LOG("4D rendering cancelled.");

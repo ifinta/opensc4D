@@ -78,6 +78,7 @@ private:
   QRadioButton *v3SourceH1Radio_{nullptr};
   QRadioButton *v3SourceH2Radio_{nullptr};
   QCheckBox *v3FlipCheck_{nullptr};
+  QCheckBox *v3AutoFlipCheck_{nullptr};
   QCheckBox *v3CrossOverCheck_{nullptr};
   QDoubleSpinBox *v3OffsetSpin_{nullptr};
   QSlider *v3OffsetSlider_{nullptr};

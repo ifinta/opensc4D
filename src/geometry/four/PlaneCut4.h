@@ -25,6 +25,7 @@ struct V3CutParams {
   double offset{0.0};
   bool flipView{false};
   bool crossOver{false};
+  bool autoFlipTowardPortal{true};
 
   [[nodiscard]] CutSource effectiveSource() const
   {
@@ -32,6 +33,21 @@ struct V3CutParams {
       return (offset <= 0.0) ? CutSource::H1 : CutSource::H2;
     }
     return source;
+  }
+
+  [[nodiscard]] double effectiveOffset() const
+  {
+    if (crossOver) {
+      const double val = (offset <= 0.0) ? -offset : offset;
+      return (val == 0.0) ? 0.0 : val;
+    }
+    return offset;
+  }
+
+  [[nodiscard]] bool effectiveFlipView() const
+  {
+    const bool autoFlip = autoFlipTowardPortal && (effectiveOffset() < 0.0);
+    return flipView != autoFlip;
   }
 };
 
@@ -61,5 +77,15 @@ std::shared_ptr<const Polygon2d> cutSlice(const std::shared_ptr<const Geometry>&
 std::shared_ptr<const Polygon2d> cutSlice(const std::shared_ptr<const Geometry>& geom3,
                                           const HyperFrame& sourceFrame, const CutFrame& cut,
                                           double offset = 0.0, bool flipView = false);
+
+// Convenience overloads resolving effectiveSource(), effectiveOffset(), and effectiveFlipView().
+std::shared_ptr<const Polygon2d> cutSlice(const std::shared_ptr<const Geometry>& g1,
+                                          const std::shared_ptr<const Geometry>& g2,
+                                          const Hyperplane4& h1, const Hyperplane4& h2,
+                                          const V3CutParams& params);
+
+std::shared_ptr<const Polygon2d> cutSlice(const std::shared_ptr<const Geometry>& geom3,
+                                          const HyperFrame& sourceFrame, const CutFrame& cut,
+                                          const V3CutParams& params);
 
 }  // namespace four
