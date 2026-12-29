@@ -19,6 +19,7 @@
 #include <QWidget>
 #include <functional>
 
+#include "geometry/four/PlaneCut4.h"
 #include "geometry/four/linalg4.h"
 
 // Container hosting the classic primary QGLView (reparented once at startup as Viewport 1)
@@ -50,8 +51,9 @@ public:
   void apply2DMouseActionsToView3();
 
   // Updates pane titles, per-view axis labels, parallel indicator, and returns a compact
-  // status-bar summary string for the current (H1, H2) pair.
-  QString updateHyperplaneInfo(const Hyperplane4& h1, const Hyperplane4& h2);
+  // status-bar summary string for the current (H1, H2, V3 cut) state.
+  QString updateHyperplaneInfo(const Hyperplane4& h1, const Hyperplane4& h2,
+                               const four::V3CutParams& v3 = {});
 
   void forEachView(const std::function<void(QGLView *)>& fn);
   void forEach3DView(const std::function<void(QGLView *)>& fn);

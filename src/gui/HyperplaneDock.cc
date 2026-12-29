@@ -9,6 +9,7 @@
 
 #include "gui/HyperplaneDock.h"
 
+#include <QButtonGroup>
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -23,6 +24,8 @@
 namespace {
 
 constexpr int kSliderHalfSteps = 1000;
+constexpr int kV3SliderSteps = 2000;
+constexpr double kV3MinSpan = 0.1;
 
 QString formatHyperplaneEquation(const Hyperplane4& h)
 {
@@ -71,6 +74,7 @@ HyperplaneDock::HyperplaneDock(QWidget *parent) : Dock(parent)
 
   layout->addWidget(buildEditorBox(tr("Hyperplane H₁ (Viewport 1)"), 0, ed1_));
   layout->addWidget(buildEditorBox(tr("Hyperplane H₂ (Viewport 2)"), 1, ed2_));
+  layout->addWidget(buildV3CutBox());
 
   parallelWarning_ =
     new QLabel(tr("⚠ H₁ ∥ H₂: Hyperplanes are parallel (no 2D plane intersection)"), content);
@@ -91,6 +95,7 @@ HyperplaneDock::HyperplaneDock(QWidget *parent) : Dock(parent)
   updating_ui_ = true;
   writeEditorFromHyperplane(ed1_, h1_);
   writeEditorFromHyperplane(ed2_, h2_);
+  setV3CutParams(v3_, false);
   updating_ui_ = false;
   updateStatusLabels();
 }
@@ -323,7 +328,223 @@ void HyperplaneDock::applyTiltPreset(int which)
 
 void HyperplaneDock::resetDefaults()
 {
+  updating_ui_ = true;
+  v3_ = four::V3CutParams{};
+  if (v3MinSpin_) v3MinSpin_->setValue(-5.0);
+  if (v3MaxSpin_) v3MaxSpin_->setValue(5.0);
+  if (v3SourceH1Radio_) v3SourceH1Radio_->setChecked(true);
+  if (v3SourceH2Radio_) v3SourceH2Radio_->setChecked(false);
+  if (v3SourceH1Radio_) v3SourceH1Radio_->setEnabled(true);
+  if (v3SourceH2Radio_) v3SourceH2Radio_->setEnabled(true);
+  if (v3FlipCheck_) v3FlipCheck_->setChecked(false);
+  if (v3CrossOverCheck_) v3CrossOverCheck_->setChecked(false);
+  if (v3OffsetSpin_) v3OffsetSpin_->setValue(0.0);
+  syncV3SliderFromSpin();
+  updating_ui_ = false;
+
   setHyperplanes(Hyperplane4{Vector4d(0, 0, 0, 1), 0.0}, Hyperplane4{Vector4d(1, 0, 0, 0), 0.0}, true);
+  emit v3CutChanged(v3_);
+}
+
+QWidget *HyperplaneDock::buildV3CutBox()
+{
+  v3GroupBox_ = new QGroupBox(tr("V3 Intersection Plane (Viewport 3)"), this);
+  auto *vbox = new QVBoxLayout(v3GroupBox_);
+  vbox->setSpacing(6);
+
+  // Row 1: Base space selector (H1 / H2) + Flip view side
+  auto *srcRow = new QHBoxLayout();
+  srcRow->addWidget(new QLabel(tr("Base space:"), v3GroupBox_));
+  v3SourceH1Radio_ = new QRadioButton(tr("H₁"), v3GroupBox_);
+  v3SourceH2Radio_ = new QRadioButton(tr("H₂"), v3GroupBox_);
+  v3SourceH1Radio_->setChecked(true);
+  auto *srcGroup = new QButtonGroup(v3GroupBox_);
+  srcGroup->addButton(v3SourceH1Radio_);
+  srcGroup->addButton(v3SourceH2Radio_);
+  srcRow->addWidget(v3SourceH1Radio_);
+  srcRow->addWidget(v3SourceH2Radio_);
+  srcRow->addStretch(1);
+
+  v3FlipCheck_ = new QCheckBox(tr("Flip view side"), v3GroupBox_);
+  v3FlipCheck_->setToolTip(tr("View the 2D intersection plane from the opposite side (mirrors f₁ axis)."));
+  srcRow->addWidget(v3FlipCheck_);
+  vbox->addLayout(srcRow);
+
+  // Row 2: Portal cross-over toggle
+  v3CrossOverCheck_ = new QCheckBox(tr("Cross into other world at 0"), v3GroupBox_);
+  v3CrossOverCheck_->setToolTip(
+    tr("When enabled, offset ≤ 0 cuts inside H₁ and offset > 0 crosses seamlessly into H₂."));
+  vbox->addWidget(v3CrossOverCheck_);
+
+  // Row 3: Offset spinbox + snap-to-zero button
+  auto *offRow = new QHBoxLayout();
+  offRow->addWidget(new QLabel(tr("Offset:"), v3GroupBox_));
+  v3OffsetSpin_ = new QDoubleSpinBox(v3GroupBox_);
+  v3OffsetSpin_->setRange(-10000.0, 10000.0);
+  v3OffsetSpin_->setDecimals(3);
+  v3OffsetSpin_->setSingleStep(0.05);
+  v3OffsetSpin_->setValue(0.0);
+  offRow->addWidget(v3OffsetSpin_, 1);
+
+  auto *zeroBtn = new QPushButton(tr("0"), v3GroupBox_);
+  zeroBtn->setToolTip(tr("Reset intersection plane offset to 0 (H₁ ∩ H₂)."));
+  zeroBtn->setFixedWidth(32);
+  connect(zeroBtn, &QPushButton::clicked, this, [this]() { v3OffsetSpin_->setValue(0.0); });
+  offRow->addWidget(zeroBtn);
+  vbox->addLayout(offRow);
+
+  // Row 4: Offset slider
+  v3OffsetSlider_ = new QSlider(Qt::Horizontal, v3GroupBox_);
+  v3OffsetSlider_->setRange(0, kV3SliderSteps);
+  v3OffsetSlider_->setValue(kV3SliderSteps / 2);
+  vbox->addWidget(v3OffsetSlider_);
+
+  // Row 5: Min / Max limit spinboxes
+  auto *limRow = new QHBoxLayout();
+  limRow->addWidget(new QLabel(tr("Min:"), v3GroupBox_));
+  v3MinSpin_ = new QDoubleSpinBox(v3GroupBox_);
+  v3MinSpin_->setRange(-10000.0, 10000.0);
+  v3MinSpin_->setDecimals(2);
+  v3MinSpin_->setSingleStep(0.5);
+  v3MinSpin_->setValue(-5.0);
+  limRow->addWidget(v3MinSpin_, 1);
+
+  limRow->addWidget(new QLabel(tr("Max:"), v3GroupBox_));
+  v3MaxSpin_ = new QDoubleSpinBox(v3GroupBox_);
+  v3MaxSpin_->setRange(-10000.0, 10000.0);
+  v3MaxSpin_->setDecimals(2);
+  v3MaxSpin_->setSingleStep(0.5);
+  v3MaxSpin_->setValue(5.0);
+  limRow->addWidget(v3MaxSpin_, 1);
+  vbox->addLayout(limRow);
+
+  // Row 6: Active status readout
+  v3StatusLabel_ = new QLabel(v3GroupBox_);
+  v3StatusLabel_->setWordWrap(true);
+  vbox->addWidget(v3StatusLabel_);
+
+  connect(v3SourceH1Radio_, &QRadioButton::toggled, this, [this](bool) { onV3ControlsChanged(); });
+  connect(v3SourceH2Radio_, &QRadioButton::toggled, this, [this](bool) { onV3ControlsChanged(); });
+  connect(v3FlipCheck_, &QCheckBox::toggled, this, [this](bool) { onV3ControlsChanged(); });
+  connect(v3CrossOverCheck_, &QCheckBox::toggled, this, [this](bool) { onV3ControlsChanged(); });
+  connect(v3OffsetSpin_, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
+          [this](double) { onV3ControlsChanged(); });
+  connect(v3OffsetSlider_, &QSlider::valueChanged, this, &HyperplaneDock::onV3SliderChanged);
+  connect(v3MinSpin_, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
+          [this](double) { onV3LimitsChanged(true); });
+  connect(v3MaxSpin_, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
+          [this](double) { onV3LimitsChanged(false); });
+
+  return v3GroupBox_;
+}
+
+void HyperplaneDock::setV3CutParams(const four::V3CutParams& params, bool emitSignal)
+{
+  v3_ = params;
+  const bool prev = updating_ui_;
+  updating_ui_ = true;
+  if (v3SourceH1Radio_) v3SourceH1Radio_->setChecked(v3_.source == four::CutSource::H1);
+  if (v3SourceH2Radio_) v3SourceH2Radio_->setChecked(v3_.source == four::CutSource::H2);
+  if (v3SourceH1Radio_) v3SourceH1Radio_->setEnabled(!v3_.crossOver);
+  if (v3SourceH2Radio_) v3SourceH2Radio_->setEnabled(!v3_.crossOver);
+  if (v3FlipCheck_) v3FlipCheck_->setChecked(v3_.flipView);
+  if (v3CrossOverCheck_) v3CrossOverCheck_->setChecked(v3_.crossOver);
+  if (v3OffsetSpin_) v3OffsetSpin_->setValue(v3_.offset);
+  syncV3SliderFromSpin();
+  updating_ui_ = prev;
+
+  updateStatusLabels();
+  if (emitSignal) {
+    emit v3CutChanged(v3_);
+  }
+}
+
+void HyperplaneDock::syncV3SliderFromSpin()
+{
+  if (!v3OffsetSpin_ || !v3OffsetSlider_ || !v3MinSpin_ || !v3MaxSpin_) return;
+  const double val = v3OffsetSpin_->value();
+  double lo = v3MinSpin_->value();
+  double hi = v3MaxSpin_->value();
+  if (val < lo) {
+    lo = std::max(-10000.0, std::floor(val));
+    v3MinSpin_->setValue(lo);
+  }
+  if (val > hi) {
+    hi = std::min(10000.0, std::ceil(val));
+    v3MaxSpin_->setValue(hi);
+  }
+  const double span = std::max(kV3MinSpan, hi - lo);
+  const double t = std::clamp((val - lo) / span, 0.0, 1.0);
+  v3OffsetSlider_->setValue(static_cast<int>(std::llround(t * kV3SliderSteps)));
+}
+
+void HyperplaneDock::onV3SliderChanged(int pos)
+{
+  if (updating_ui_ || !v3OffsetSpin_ || !v3MinSpin_ || !v3MaxSpin_) return;
+  const double lo = v3MinSpin_->value();
+  const double hi = v3MaxSpin_->value();
+  const double t = static_cast<double>(pos) / static_cast<double>(kV3SliderSteps);
+  const double val = lo + t * (hi - lo);
+
+  updating_ui_ = true;
+  v3OffsetSpin_->setValue(val);
+  updating_ui_ = false;
+  onV3ControlsChanged();
+}
+
+void HyperplaneDock::onV3LimitsChanged(bool editedMin)
+{
+  if (updating_ui_ || !v3MinSpin_ || !v3MaxSpin_ || !v3OffsetSpin_) return;
+
+  updating_ui_ = true;
+  double lo = v3MinSpin_->value();
+  double hi = v3MaxSpin_->value();
+  if (hi - lo < kV3MinSpan) {
+    if (editedMin) {
+      hi = std::min(10000.0, lo + kV3MinSpan);
+      if (hi - lo < kV3MinSpan) lo = hi - kV3MinSpan;
+    } else {
+      lo = std::max(-10000.0, hi - kV3MinSpan);
+      if (hi - lo < kV3MinSpan) hi = lo + kV3MinSpan;
+    }
+    v3MinSpin_->setValue(lo);
+    v3MaxSpin_->setValue(hi);
+  }
+
+  const double oldOff = v3OffsetSpin_->value();
+  const double clamped = std::clamp(oldOff, lo, hi);
+  const bool offsetChanged = std::abs(clamped - oldOff) > 1e-12;
+  if (offsetChanged) {
+    v3OffsetSpin_->setValue(clamped);
+    v3_.offset = clamped;
+  }
+  syncV3SliderFromSpin();
+  updating_ui_ = false;
+
+  if (offsetChanged) {
+    updateStatusLabels();
+    emit v3CutChanged(v3_);
+  }
+}
+
+void HyperplaneDock::onV3ControlsChanged()
+{
+  if (updating_ui_) return;
+  if (v3SourceH2Radio_) {
+    v3_.source = v3SourceH2Radio_->isChecked() ? four::CutSource::H2 : four::CutSource::H1;
+  }
+  if (v3FlipCheck_) v3_.flipView = v3FlipCheck_->isChecked();
+  if (v3CrossOverCheck_) v3_.crossOver = v3CrossOverCheck_->isChecked();
+  if (v3OffsetSpin_) v3_.offset = v3OffsetSpin_->value();
+
+  updating_ui_ = true;
+  if (v3SourceH1Radio_) v3SourceH1Radio_->setEnabled(!v3_.crossOver);
+  if (v3SourceH2Radio_) v3SourceH2Radio_->setEnabled(!v3_.crossOver);
+  syncV3SliderFromSpin();
+  updating_ui_ = false;
+
+  updateStatusLabels();
+  emit v3CutChanged(v3_);
 }
 
 void HyperplaneDock::updateStatusLabels()
@@ -335,4 +556,17 @@ void HyperplaneDock::updateStatusLabels()
 
   const bool parallel = !four::cutFrame(h1_, h2_).has_value();
   parallelWarning_->setVisible(parallel);
+  if (v3GroupBox_) v3GroupBox_->setEnabled(!parallel);
+
+  if (v3StatusLabel_) {
+    const four::CutSource eff = v3_.effectiveSource();
+    const QString srcText = (eff == four::CutSource::H1) ? tr("H₁") : tr("H₂");
+    const double dispOff = (std::abs(v3_.offset) < 5e-4) ? 0.0 : v3_.offset;
+    const QString offText =
+      QString("%1%2").arg(dispOff >= 0.0 ? "+" : "", QString::number(dispOff, 'f', 3));
+    QString text = tr("Active: %1%2, offset = %3")
+                     .arg(srcText, v3_.crossOver ? tr(" (portal)") : QString(), offText);
+    if (v3_.flipView) text += tr(", flipped");
+    v3StatusLabel_->setText(text);
+  }
 }

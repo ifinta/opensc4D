@@ -940,4 +940,103 @@ TEST_CASE("polytope4 5-cell, 16-cell, CSG, toString round-trip, and feature gati
   }
 }
 
+TEST_CASE("PlaneCut4 V3 controls: non-zero offset, CutSource::H2, flipView, and crossOver",
+          "[4d][PlaneCut4]")
+{
+  FeatureGuard guard(Feature::Experimental4D, true);
+
+  const auto h1 = *Hyperplane4::make(Vector4d(0, 0, 0, 1), 0.0);
+  const auto h2 = *Hyperplane4::make(Vector4d(1, 0, 0, 0), 0.0);
+  const auto f1 = four::frame(h1);
+  const auto f2 = four::frame(h2);
+
+  SECTION("Non-zero offset slices hypersphere to exact circles")
+  {
+    auto ctx = parseScad("hypersphere(r = 2.0, $fn = 64);");
+    four::SliceEvaluator eval(*ctx.tree, *ctx.geom_eval);
+    auto g1 = eval.evaluateGeometry(*ctx.root, h1, f1);
+    auto g2 = eval.evaluateGeometry(*ctx.root, h2, f2);
+
+    for (double off : {-1.2, 1.2}) {
+      auto c1 = four::cutSlice(g1, h1, h2, four::CutSource::H1, off, false);
+      auto c2 = four::cutSlice(g2, h1, h2, four::CutSource::H2, off, false);
+      REQUIRE(c1 != nullptr);
+      REQUIRE(c2 != nullptr);
+      checkBBox(c1->getBoundingBox(), Vector3d(-1.6, -1.6, 0.0), Vector3d(1.6, 1.6, 0.0), 5e-3);
+      checkBBox(c2->getBoundingBox(), Vector3d(-1.6, -1.6, 0.0), Vector3d(1.6, 1.6, 0.0), 5e-3);
+      CHECK(c1->area() == Catch::Approx(2.56 * M_PI).margin(0.05));
+      CHECK(c2->area() == Catch::Approx(2.56 * M_PI).margin(0.05));
+    }
+
+    auto cout = four::cutSlice(g1, h1, h2, four::CutSource::H1, 2.5, false);
+    REQUIRE(cout != nullptr);
+    CHECK(cout->isEmpty());
+  }
+
+  SECTION("Two-world scene verifies CutSource::H1/H2, flipView, crossOver, and parallel case")
+  {
+    auto ctx = parseScad(
+      "union() {"
+      "  translate([-2.0, 0.5, -0.25, 0.0]) cube([1.0, 2.0, 1.5, 0.6], center=true);"
+      "  translate([0.0, -1.0, 0.5, 2.0]) cube([0.6, 1.0, 3.0, 1.0], center=true);"
+      "}");
+    four::SliceEvaluator eval(*ctx.tree, *ctx.geom_eval);
+    auto g1 = eval.evaluateGeometry(*ctx.root, h1, f1);
+    auto g2 = eval.evaluateGeometry(*ctx.root, h2, f2);
+
+    // CutSource::H1 at offset = -2.0 hits H1 box; CutSource::H2 at offset = -2.0 is empty.
+    auto c_h1 = four::cutSlice(g1, g2, h1, h2, four::CutSource::H1, -2.0, false);
+    auto c_h2_miss = four::cutSlice(g1, g2, h1, h2, four::CutSource::H2, -2.0, false);
+    REQUIRE(c_h1 != nullptr);
+    REQUIRE(c_h2_miss != nullptr);
+    checkBBox(c_h1->getBoundingBox(), Vector3d(-0.5, -1.0, 0.0), Vector3d(1.5, 0.5, 0.0));
+    CHECK(c_h1->area() == Catch::Approx(3.0).margin(kVolTol));
+    CHECK(c_h2_miss->isEmpty());
+
+    // flipView mirrors f1 (X) while keeping f2 (Y) unchanged and area positive.
+    auto c_h1_flip = four::cutSlice(g1, g2, h1, h2, four::CutSource::H1, -2.0, true);
+    REQUIRE(c_h1_flip != nullptr);
+    checkBBox(c_h1_flip->getBoundingBox(), Vector3d(-1.5, -1.0, 0.0), Vector3d(0.5, 0.5, 0.0));
+    CHECK(c_h1_flip->area() == Catch::Approx(3.0).margin(kVolTol));
+
+    // CutSource::H2 at offset = +2.0 hits H2 box; CutSource::H1 at offset = +2.0 is empty.
+    auto c_h2 = four::cutSlice(g1, g2, h1, h2, four::CutSource::H2, 2.0, false);
+    auto c_h1_miss = four::cutSlice(g1, g2, h1, h2, four::CutSource::H1, 2.0, false);
+    REQUIRE(c_h2 != nullptr);
+    REQUIRE(c_h1_miss != nullptr);
+    checkBBox(c_h2->getBoundingBox(), Vector3d(-1.5, -1.0, 0.0), Vector3d(-0.5, 2.0, 0.0));
+    CHECK(c_h2->area() == Catch::Approx(3.0).margin(kVolTol));
+    CHECK(c_h1_miss->isEmpty());
+
+    // flipView in H2 mirrors f1 (X) while keeping f2 (Y) unchanged and area positive.
+    auto c_h2_flip = four::cutSlice(g1, g2, h1, h2, four::CutSource::H2, 2.0, true);
+    REQUIRE(c_h2_flip != nullptr);
+    checkBBox(c_h2_flip->getBoundingBox(), Vector3d(0.5, -1.0, 0.0), Vector3d(1.5, 2.0, 0.0));
+    CHECK(c_h2_flip->area() == Catch::Approx(3.0).margin(kVolTol));
+
+    // crossOver switches effectiveSource() seamlessly from H1 (<= 0) to H2 (> 0).
+    four::V3CutParams p;
+    p.crossOver = true;
+    p.source = four::CutSource::H2;  // ignored while crossOver is true
+    p.offset = -2.0;
+    CHECK(p.effectiveSource() == four::CutSource::H1);
+    auto cross1 = four::cutSlice(g1, g2, h1, h2, p.effectiveSource(), p.offset, p.flipView);
+    REQUIRE(cross1 != nullptr);
+    checkBBox(cross1->getBoundingBox(), Vector3d(-0.5, -1.0, 0.0), Vector3d(1.5, 0.5, 0.0));
+
+    p.offset = 0.0;
+    CHECK(p.effectiveSource() == four::CutSource::H1);
+
+    p.offset = 2.0;
+    CHECK(p.effectiveSource() == four::CutSource::H2);
+    auto cross2 = four::cutSlice(g1, g2, h1, h2, p.effectiveSource(), p.offset, p.flipView);
+    REQUIRE(cross2 != nullptr);
+    checkBBox(cross2->getBoundingBox(), Vector3d(-1.5, -1.0, 0.0), Vector3d(-0.5, 2.0, 0.0));
+
+    // Parallel hyperplanes return nullptr regardless of CutSource, offset, or flipView.
+    const auto h1_par = *Hyperplane4::make(Vector4d(0, 0, 0, 1), 0.5);
+    CHECK(four::cutSlice(g1, g2, h1, h1_par, four::CutSource::H2, 1.5, true) == nullptr);
+  }
+}
+
 #endif  // ENABLE_4D

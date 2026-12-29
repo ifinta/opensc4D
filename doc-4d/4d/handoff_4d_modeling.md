@@ -44,6 +44,11 @@ A felület egyszerre három szinkronizált nézetet jelenít meg:
    - **Átjárók:** Ha egy központi 4D testből (`difference()`) eltérő keresztmetszetű hasábokat (pl. hatszög `$fn=6` vs. háromszög `$fn=3`) vonunk ki a különböző hipersíkok irányából a közös `H₁ ∩ H₂` síkig, akkor az átjárók vizuálisan azonosíthatók a saját terükből, és átvezetnek a másik 3D térbe.
    - **Görbült pályák / Fényelhajlás:** Egyetlen egyenes 4D rúd síkmetszete mindig egyenes szakasz marad (csak a `d` csúszka mozgatásakor tolódik el oldalra). Statikus 3D-s fényelhajláshoz vagy gravitációs tölcsérhez a 4D-ben fokozatosan elforduló (`for` ciklus + `rotate`) szakaszokból vagy `polytope4` hálóból érdemes felépíteni a görbült geometriát.
 
+### Kulturális és szemléletes 3D→4D analógiák (Intuitív emlékeztető)
+- **A Vörös-tenger kettéválása Mózes népe előtt:** lokális 4D-s hipersík-szétválás / eltolódás, amely száraz átjárót nyit egy 3D-ben összefüggőnek látszó közegben.
+- **„Szezám, tárulj!” (*"Open Sesame"*):** rejtett térbeli küszöb és metszősík-eltolás, amely feltár egy 3D-ből zárt, elrejtett üreget vagy térfogatot.
+- **Titkos világok kapui — *Narnia krónikái* (a ruhásszekrény átjárója) és *Harry Potter* (áthaladás a látszólag tömör pályaudvari oszlopon a 9 és ¾. vágányra):** a közös $P = H_1 \cap H_2$ metszéssíkon átlépve az egyik 3D hipersík-világból ($H_1$) közvetlenül a másik 3D világba ($H_2$) jutunk, miközben 3D-ből nézve a határfal tömörnek tűnik.
+
 ---
 
 ## 4. A következő beszélgetés célja

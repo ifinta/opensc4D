@@ -59,6 +59,7 @@ class Slice4Worker;
 class ViewportGrid;
 struct Hyperplane4;
 #include "geometry/four/Dim4Analyzer.h"
+#include "geometry/four/PlaneCut4.h"
 #endif
 
 #include "RenderStatistic.h"
@@ -186,6 +187,8 @@ private:
   void setupHyperplaneDock();
   void set4DViewMode(bool active);
   void update4DStatus(const Hyperplane4& h1, const Hyperplane4& h2);
+  void updatePreviewV3Cut();
+  void clearPreviewSliceCache();
   void compileCSG4D(bool verboseLogs = true);
   void releaseAllRenderers();
   void forEachView(const std::function<void(QGLView *)>& fn);
@@ -353,7 +356,9 @@ private slots:
 #ifdef ENABLE_4D
   void onHyperplaneDockVisibilityChanged(bool isVisible);
   void onHyperplanesChanged(const Hyperplane4& h1, const Hyperplane4& h2);
+  void onV3CutChanged(const four::V3CutParams& v3);
   void refresh4DPreview();
+  void refreshV3PreviewCut();
   void onSlice4WorkerAboutToStart();
   void actionSlice4RenderDone(const std::shared_ptr<const Geometry>& g1,
                               const std::shared_ptr<const Geometry>& g2,
@@ -508,7 +513,13 @@ private:
 #ifdef ENABLE_4D
   Slice4Worker *slice4Worker{nullptr};
   QTimer *preview4dDebounceTimer{nullptr};
+  QTimer *v3PreviewDebounceTimer{nullptr};
   four::Dim4Analyzer dim4Analyzer;
+  std::shared_ptr<const AbstractNode> previewSliceRoot;
+  std::optional<Hyperplane4> previewSliceH1;
+  std::shared_ptr<const Geometry> previewSliceG1;
+  std::optional<Hyperplane4> previewSliceH2;
+  std::shared_ptr<const Geometry> previewSliceG2;
   bool is4DModeActive{false};
   bool hyperplaneDockAutoShown{false};
   bool slice4FullRenderPending{false};

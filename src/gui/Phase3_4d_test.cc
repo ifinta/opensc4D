@@ -146,7 +146,7 @@ TEST_CASE("HyperplaneDock defaults, presets, slider sync, normalize, and paralle
 
   // Slider sync updates d on H1 and emits hyperplanesChanged.
   const auto sliders = dock.findChildren<QSlider *>();
-  REQUIRE(sliders.size() == 2);
+  REQUIRE(sliders.size() == 3);  // H1 d, H2 d, and V3 intersection plane offset
   sliders[0]->setValue(200);  // 200/1000 * 5.0 = 1.0
   CHECK(dock.h1().d == Catch::Approx(1.0).margin(1e-9));
   CHECK(emissions >= 1);
@@ -309,7 +309,8 @@ TEST_CASE("Slice4Worker evaluates H1, H2, and cut async (immediate and debounced
   };
 
   // Immediate F6 evaluation.
-  const auto [g1, g2, cut] = runAndWait([&]() { worker.startImmediate(*ctx.tree, h1, h2, true); });
+  const auto [g1, g2, cut] =
+    runAndWait([&]() { worker.startImmediate(*ctx.tree, h1, h2, four::V3CutParams{}, true); });
   CHECK(volume3D(g1) == Catch::Approx(expected_vol).margin(1e-6));
   CHECK(volume3D(g2) == Catch::Approx(expected_vol).margin(1e-6));
   REQUIRE(cut != nullptr);

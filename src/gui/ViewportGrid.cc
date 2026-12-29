@@ -43,14 +43,14 @@ std::array<std::string, 3> frameAxisLabels(const HyperFrame& f)
   return labels;
 }
 
-std::array<std::string, 3> cutAxisLabels(const CutFrame& c)
+std::array<std::string, 3> cutAxisLabels(const CutFrame& c, bool flipView)
 {
   std::array<std::string, 3> labels{"", "", ""};
-  for (int col = 0; col < 2; ++col) {
-    labels[col] = alignedAxisLabel(c.F.col(col));
-    if (labels[col].empty()) {
-      return {"u", "v", ""};
-    }
+  const Vector4d f0 = flipView ? Vector4d(-c.F.col(0)) : Vector4d(c.F.col(0));
+  labels[0] = alignedAxisLabel(f0);
+  labels[1] = alignedAxisLabel(c.F.col(1));
+  if (labels[0].empty() || labels[1].empty()) {
+    return {flipView ? "-u" : "u", "v", ""};
   }
   return labels;
 }
@@ -325,7 +325,8 @@ void ViewportGrid::setParallel(bool parallel)
   }
 }
 
-QString ViewportGrid::updateHyperplaneInfo(const Hyperplane4& h1, const Hyperplane4& h2)
+QString ViewportGrid::updateHyperplaneInfo(const Hyperplane4& h1, const Hyperplane4& h2,
+                                           const four::V3CutParams& v3)
 {
   const HyperFrame f1 = four::frame(h1);
   const HyperFrame f2 = four::frame(h2);
@@ -351,15 +352,24 @@ QString ViewportGrid::updateHyperplaneInfo(const Hyperplane4& h1, const Hyperpla
   label2_->setText(tr("V2 — H₂: %1  (%2)").arg(eq2, ax2));
 
   if (cut.has_value()) {
-    const auto labels3 = cutAxisLabels(*cut);
+    const auto labels3 = cutAxisLabels(*cut, v3.flipView);
     if (view3_) {
       view3_->setAxisLabels(labels3);
       view3_->update();
     }
     const QString ax3 = formatAxesTuple(labels3, 2);
-    label3_->setText(tr("V3 — P = H₁ ∩ H₂  (%1)").arg(ax3));
+    const QString srcName = (v3.effectiveSource() == four::CutSource::H1) ? tr("H₁") : tr("H₂");
+    const QString portalTag = v3.crossOver ? QString::fromUtf8(" ⇄") : QString();
+    const double dispOff = (std::abs(v3.offset) < 5e-4) ? 0.0 : v3.offset;
+    const QString offText =
+      QString("%1%2").arg(dispOff >= 0.0 ? "+" : "", QString::number(dispOff, 'f', 2));
+    const QString flipTag = v3.flipView ? tr(", flipped") : QString();
+
+    label3_->setText(tr("V3 — P = H₁ ∩ H₂  [in %1%2, offset = %3%4]  (%5)")
+                       .arg(srcName, portalTag, offText, flipTag, ax3));
     setParallel(false);
-    return tr("H₁: %1 [%2]  |  H₂: %3 [%4]  |  P: [%5]").arg(eq1, ax1, eq2, ax2, ax3);
+    return tr("H₁: %1 [%2]  |  H₂: %3 [%4]  |  V3 (%5%6, off %7%8): [%9]")
+      .arg(eq1, ax1, eq2, ax2, srcName, portalTag, offText, flipTag, ax3);
   }
 
   label3_->setText(tr("V3 — P = H₁ ∩ H₂  (parallel)"));

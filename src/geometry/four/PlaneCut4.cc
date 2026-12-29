@@ -99,18 +99,43 @@ std::shared_ptr<const Polygon2d> slice3DAtZ0(const std::shared_ptr<const Geometr
 }
 
 std::shared_ptr<const Polygon2d> cutSlice(const std::shared_ptr<const Geometry>& geom3,
-                                          const Hyperplane4& h1, const Hyperplane4& h2)
+                                          const Hyperplane4& h1, const Hyperplane4& h2,
+                                          CutSource source, double offset, bool flipView)
 {
   const auto cut = four::cutFrame(h1, h2);
   if (!cut) return nullptr;  // H1 || H2
-  return cutSlice(geom3, four::frame(h1), *cut);
+  const Hyperplane4& hp = (source == CutSource::H1) ? h1 : h2;
+  return cutSlice(geom3, four::frame(hp), *cut, offset, flipView);
+}
+
+std::shared_ptr<const Polygon2d> cutSlice(const std::shared_ptr<const Geometry>& g1,
+                                          const std::shared_ptr<const Geometry>& g2,
+                                          const Hyperplane4& h1, const Hyperplane4& h2,
+                                          CutSource source, double offset, bool flipView)
+{
+  const auto cut = four::cutFrame(h1, h2);
+  if (!cut) return nullptr;  // H1 || H2
+  const auto& g = (source == CutSource::H1) ? g1 : g2;
+  const Hyperplane4& hp = (source == CutSource::H1) ? h1 : h2;
+  return cutSlice(g, four::frame(hp), *cut, offset, flipView);
 }
 
 std::shared_ptr<const Polygon2d> cutSlice(const std::shared_ptr<const Geometry>& geom3,
-                                          const HyperFrame& frame1, const CutFrame& cut)
+                                          const HyperFrame& sourceFrame, const CutFrame& cut,
+                                          double offset, bool flipView)
 {
-  const Transform3d T1 = four::sliceToCutTransform(frame1, cut);
-  return slice3DAtZ0(geom3, T1);
+  Transform3d T = four::sliceToCutTransform(sourceFrame, cut);
+  // In sliceToCutTransform coordinates [q1; q2; z], z = m . (p - p0). Shifting the cutting
+  // plane by +offset along m inside sourceFrame slices at z' = z - offset = 0.
+  T.translation().z() -= offset;
+  if (flipView) {
+    // 180-deg rotation around the f2 (Y) axis on the shifted cutting plane z' = 0:
+    // (q1, q2, z') -> (-q1, q2, -z'). Keeps det(T) == +1 (proper rigid 3D rotation for both
+    // Manifold and CGAL Nef_polyhedron_3), slices the exact same plane z' = 0, and mirrors f1.
+    T.matrix().row(0) = -T.matrix().row(0);
+    T.matrix().row(2) = -T.matrix().row(2);
+  }
+  return slice3DAtZ0(geom3, T);
 }
 
 }  // namespace four

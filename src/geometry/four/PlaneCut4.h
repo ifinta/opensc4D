@@ -18,19 +18,48 @@
 
 namespace four {
 
+enum class CutSource { H1, H2 };
+
+struct V3CutParams {
+  CutSource source{CutSource::H1};
+  double offset{0.0};
+  bool flipView{false};
+  bool crossOver{false};
+
+  [[nodiscard]] CutSource effectiveSource() const
+  {
+    if (crossOver) {
+      return (offset <= 0.0) ? CutSource::H1 : CutSource::H2;
+    }
+    return source;
+  }
+};
+
 // Shared helper: transforms a 3D geometry by T and slices it at z = 0, returning a sanitized Polygon2d.
 // Boundary faces at z = 0 are handled via a small interior nudge (closed-interval rule).
 std::shared_ptr<const Polygon2d> slice3DAtZ0(const std::shared_ptr<const Geometry>& geom3,
                                              const Transform3d& T);
 
-// Cuts a 3D slice (in frame1 coordinates) with the trace of H2 inside H1, returning a sanitized
-// Polygon2d in the canonical 2D frame F of P = H1 ∩ H2.
+// Cuts a single 3D slice (assumed to be in the frame of `source`) with the trace of H1 ∩ H2
+// shifted parallel to itself by `offset` along its unit normal m inside `source`, optionally
+// mirroring the 2D f1 axis when `flipView` is true.
 // Returns nullptr if and only if H1 and H2 are parallel (H1 ∥ H2).
 std::shared_ptr<const Polygon2d> cutSlice(const std::shared_ptr<const Geometry>& geom3,
-                                          const Hyperplane4& h1, const Hyperplane4& h2);
+                                          const Hyperplane4& h1, const Hyperplane4& h2,
+                                          CutSource source = CutSource::H1, double offset = 0.0,
+                                          bool flipView = false);
 
-// Overload accepting precomputed frames. Always returns a non-null Polygon2d (empty if geom3 misses P).
+// Selects g1 (CutSource::H1) or g2 (CutSource::H2) and cuts it in the corresponding frame.
+// Returns nullptr if and only if H1 and H2 are parallel (H1 ∥ H2).
+std::shared_ptr<const Polygon2d> cutSlice(const std::shared_ptr<const Geometry>& g1,
+                                          const std::shared_ptr<const Geometry>& g2,
+                                          const Hyperplane4& h1, const Hyperplane4& h2,
+                                          CutSource source = CutSource::H1, double offset = 0.0,
+                                          bool flipView = false);
+
+// Overload accepting precomputed frames. Always returns a non-null Polygon2d (empty if geom3 misses).
 std::shared_ptr<const Polygon2d> cutSlice(const std::shared_ptr<const Geometry>& geom3,
-                                          const HyperFrame& frame1, const CutFrame& cut);
+                                          const HyperFrame& sourceFrame, const CutFrame& cut,
+                                          double offset = 0.0, bool flipView = false);
 
 }  // namespace four

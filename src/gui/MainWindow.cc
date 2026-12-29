@@ -2132,7 +2132,8 @@ void MainWindow::cgalRender()
 
     this->slice4FullRenderPending = true;
     this->slice4Worker->startImmediate(this->tree, this->hyperplaneDock->h1(),
-                                        this->hyperplaneDock->h2(), true);
+                                        this->hyperplaneDock->h2(),
+                                        this->hyperplaneDock->v3CutParams(), true);
     return;
   }
 #endif
@@ -2834,6 +2835,7 @@ void MainWindow::on_designActionFlushCaches_triggered()
   SourceFileCache::instance()->clear();
 #ifdef ENABLE_4D
   if (this->slice4Worker) this->slice4Worker->clearCache();
+  clearPreviewSliceCache();
 #endif
 
   LOG("Caches Flushed");
@@ -3510,6 +3512,7 @@ void MainWindow::onTabManagerAboutToCloseEditor(EditorInterface *closingEditor)
     this->rootGeom2.reset();
     this->rootCutPoly.reset();
     if (this->slice4Worker) this->slice4Worker->clearCache();
+    clearPreviewSliceCache();
     set4DViewMode(false);
 #else
     this->qglview->withCurrentContext([this]() {
@@ -3875,6 +3878,11 @@ void MainWindow::setupCoreSubsystems()
   this->preview4dDebounceTimer->setSingleShot(true);
   this->preview4dDebounceTimer->setInterval(60);
   connect(this->preview4dDebounceTimer, &QTimer::timeout, this, &MainWindow::refresh4DPreview);
+
+  this->v3PreviewDebounceTimer = new QTimer(this);
+  this->v3PreviewDebounceTimer->setSingleShot(true);
+  this->v3PreviewDebounceTimer->setInterval(20);
+  connect(this->v3PreviewDebounceTimer, &QTimer::timeout, this, &MainWindow::refreshV3PreviewCut);
 #endif
 
   autoReloadTimer = new QTimer(this);
@@ -4582,6 +4590,7 @@ void MainWindow::setupHyperplaneDock()
           &MainWindow::onHyperplaneDockVisibilityChanged);
   connect(this->hyperplaneDock, &HyperplaneDock::hyperplanesChanged, this,
           &MainWindow::onHyperplanesChanged);
+  connect(this->hyperplaneDock, &HyperplaneDock::v3CutChanged, this, &MainWindow::onV3CutChanged);
 }
 
 void MainWindow::onHyperplaneDockVisibilityChanged(bool)
@@ -4645,10 +4654,31 @@ void MainWindow::set4DViewMode(bool active)
   }
 }
 
+namespace {
+
+bool samePreviewHyperplane(const std::optional<Hyperplane4>& a, const Hyperplane4& b)
+{
+  if (!a.has_value()) return false;
+  return (a->n - b.n).cwiseAbs().maxCoeff() <= 1e-12 && std::abs(a->d - b.d) <= 1e-12;
+}
+
+}  // namespace
+
+void MainWindow::clearPreviewSliceCache()
+{
+  this->previewSliceRoot.reset();
+  this->previewSliceH1.reset();
+  this->previewSliceG1.reset();
+  this->previewSliceH2.reset();
+  this->previewSliceG2.reset();
+}
+
 void MainWindow::update4DStatus(const Hyperplane4& h1, const Hyperplane4& h2)
 {
   if (!this->viewportGrid) return;
-  const QString summary = this->viewportGrid->updateHyperplaneInfo(h1, h2);
+  const four::V3CutParams v3 =
+    this->hyperplaneDock ? this->hyperplaneDock->v3CutParams() : four::V3CutParams{};
+  const QString summary = this->viewportGrid->updateHyperplaneInfo(h1, h2, v3);
   this->hyperplaneStatusLabel.setText(summary);
 }
 
@@ -4660,8 +4690,114 @@ void MainWindow::onHyperplanesChanged(const Hyperplane4& h1, const Hyperplane4& 
   if (this->isPreview) {
     if (this->preview4dDebounceTimer) this->preview4dDebounceTimer->start(60);
   } else if (this->slice4Worker) {
-    this->slice4Worker->requestDebounced(this->tree, h1, h2);
+    const four::V3CutParams v3 =
+      this->hyperplaneDock ? this->hyperplaneDock->v3CutParams() : four::V3CutParams{};
+    this->slice4Worker->requestDebounced(this->tree, h1, h2, v3);
   }
+}
+
+void MainWindow::onV3CutChanged(const four::V3CutParams& v3)
+{
+  if (!this->hyperplaneDock) return;
+  const Hyperplane4 h1 = this->hyperplaneDock->h1();
+  const Hyperplane4 h2 = this->hyperplaneDock->h2();
+  update4DStatus(h1, h2);
+  if (!this->is4DModeActive || !this->rootNode) return;
+
+  if (this->isPreview) {
+    if (this->v3PreviewDebounceTimer) this->v3PreviewDebounceTimer->start(20);
+  } else if (this->slice4Worker) {
+    this->slice4Worker->requestDebounced(this->tree, h1, h2, v3, 25);
+  }
+}
+
+void MainWindow::refreshV3PreviewCut()
+{
+  if (!this->is4DModeActive || !this->rootNode || !this->isPreview) return;
+  if (GuiLocker::isLocked()) {
+    this->v3PreviewDebounceTimer->start(20);
+    return;
+  }
+  const GuiLocker lock;
+  auto guard = scopedSetCurrentOutput();
+  updatePreviewV3Cut();
+}
+
+void MainWindow::updatePreviewV3Cut()
+{
+  if (!this->rootNode || !this->hyperplaneDock) return;
+
+  const Hyperplane4 h1 = this->hyperplaneDock->h1();
+  const Hyperplane4 h2 = this->hyperplaneDock->h2();
+  const four::V3CutParams v3 = this->hyperplaneDock->v3CutParams();
+
+  this->qglview->withCurrentContext([this]() {
+    if (this->viewportGrid) {
+      if (auto *v3View = this->viewportGrid->view3()) v3View->setRenderer(nullptr);
+    }
+    this->cutRenderer3 = nullptr;
+  });
+
+  if (this->previewSliceRoot != this->rootNode) {
+    clearPreviewSliceCache();
+    this->previewSliceRoot = this->rootNode;
+  }
+  if (!samePreviewHyperplane(this->previewSliceH1, h1)) {
+    this->previewSliceH1.reset();
+    this->previewSliceG1.reset();
+  }
+  if (!samePreviewHyperplane(this->previewSliceH2, h2)) {
+    this->previewSliceH2.reset();
+    this->previewSliceG2.reset();
+  }
+
+  const auto cut = four::cutFrame(h1, h2);
+  if (!cut.has_value()) {
+    this->rootCutPoly.reset();
+    this->cutRenderer3.reset();
+    if (this->viewportGrid) this->viewportGrid->setParallel(true);
+    update4DStatus(h1, h2);
+    return;
+  }
+
+  const four::CutSource eff = v3.effectiveSource();
+  std::shared_ptr<const Geometry>& cachedGeom =
+    (eff == four::CutSource::H1) ? this->previewSliceG1 : this->previewSliceG2;
+  std::optional<Hyperplane4>& cachedHp =
+    (eff == four::CutSource::H1) ? this->previewSliceH1 : this->previewSliceH2;
+  const Hyperplane4& activeHp = (eff == four::CutSource::H1) ? h1 : h2;
+  const HyperFrame activeFrame = four::frame(activeHp);
+
+  try {
+    if (!cachedGeom) {
+      GeometryEvaluator geomevaluator(this->tree);
+      four::SliceEvaluator sliceEval(this->tree, geomevaluator, this->dim4Analyzer);
+      cachedGeom = sliceEval.evaluateGeometry(*this->rootNode, activeHp, activeFrame,
+                                              /*allownef=*/true);
+      cachedHp = activeHp;
+    }
+
+    this->rootCutPoly = four::cutSlice(cachedGeom, activeFrame, *cut, v3.offset, v3.flipView);
+    this->cutRenderer3 = (this->rootCutPoly && !this->rootCutPoly->isEmpty())
+                           ? std::make_shared<PolySetRenderer>(this->rootCutPoly)
+                           : nullptr;
+    if (this->viewportGrid) {
+      this->viewportGrid->setParallel(false);
+      if (auto *v3View = this->viewportGrid->view3()) {
+        v3View->setRenderer(this->cutRenderer3);
+        v3View->updateColorScheme();
+        v3View->update();
+      }
+    }
+  } catch (const ProgressCancelException&) {
+    LOG("4D V3 cut cancelled.");
+  } catch (const HardWarningException&) {
+    exceptionCleanup();
+  } catch (const std::exception& e) {
+    LOG(message_group::Error, "4D V3 cut error: %1$s", e.what());
+  }
+
+  update4DStatus(h1, h2);
 }
 
 void MainWindow::refresh4DPreview()
@@ -4789,22 +4925,8 @@ void MainWindow::compileCSG4D(bool verboseLogs)
 #endif
     this->thrownTogetherRenderer2 = std::make_shared<ThrownTogetherRenderer>(prod2, hi2, bg2);
 
-    // Viewport 3 (P = H1 ∩ H2): always exact Manifold 2D cut of the H1 slice.
-    const auto cut = four::cutFrame(h1, h2);
-    if (cut.has_value()) {
-      auto g1 = sliceEval.evaluateGeometry(*this->rootNode, h1, f1, /*allownef=*/true);
-      this->rootCutPoly = four::cutSlice(g1, f1, *cut);
-      this->cutRenderer3 = (this->rootCutPoly && !this->rootCutPoly->isEmpty())
-                             ? std::make_shared<PolySetRenderer>(this->rootCutPoly)
-                             : nullptr;
-      if (this->viewportGrid) this->viewportGrid->setParallel(false);
-    } else {
-      this->rootCutPoly.reset();
-      this->cutRenderer3.reset();
-      if (this->viewportGrid) this->viewportGrid->setParallel(true);
-    }
-
-    update4DStatus(h1, h2);
+    // Viewport 3 (P = H1 ∩ H2): exact Manifold 2D cut using cached 3D slice for active source.
+    updatePreviewV3Cut();
     if (verboseLogs) {
       LOG("4D compile and preview finished.");
       renderStatistic.printRenderingTime();
@@ -4828,14 +4950,21 @@ void MainWindow::actionSlice4RenderDone(const std::shared_ptr<const Geometry>& g
 
   progress_report_fin();
 
-  this->qglview->withCurrentContext([this]() {
-    this->qglview->setRenderer(nullptr);
+  const bool reuseR1 = !wasFullRender && g1 == this->rootGeom && this->geomRenderer != nullptr;
+  const bool reuseR2 = !wasFullRender && g2 == this->rootGeom2 && this->geomRenderer2 != nullptr;
+
+  this->qglview->withCurrentContext([this, reuseR1, reuseR2]() {
+    if (!reuseR1) {
+      this->qglview->setRenderer(nullptr);
+      this->geomRenderer = nullptr;
+    }
     if (this->viewportGrid) {
-      if (auto *v2 = this->viewportGrid->view2()) v2->setRenderer(nullptr);
+      if (!reuseR2) {
+        if (auto *v2 = this->viewportGrid->view2()) v2->setRenderer(nullptr);
+        this->geomRenderer2 = nullptr;
+      }
       if (auto *v3 = this->viewportGrid->view3()) v3->setRenderer(nullptr);
     }
-    this->geomRenderer = nullptr;
-    this->geomRenderer2 = nullptr;
     this->cutRenderer3 = nullptr;
   });
 
@@ -4843,8 +4972,8 @@ void MainWindow::actionSlice4RenderDone(const std::shared_ptr<const Geometry>& g
   this->rootGeom2 = g2;
   this->rootCutPoly = poly2d;
 
-  this->geomRenderer = makeGeomRenderer(g1);
-  this->geomRenderer2 = makeGeomRenderer(g2);
+  if (!reuseR1) this->geomRenderer = makeGeomRenderer(g1);
+  if (!reuseR2) this->geomRenderer2 = makeGeomRenderer(g2);
 
   if (poly2d == nullptr) {
     this->cutRenderer3 = nullptr;

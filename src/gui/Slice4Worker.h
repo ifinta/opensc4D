@@ -18,6 +18,7 @@
 #include "geometry/Geometry.h"
 #include "geometry/Polygon2d.h"
 #include "geometry/four/Dim4Analyzer.h"
+#include "geometry/four/PlaneCut4.h"
 #include "geometry/four/linalg4.h"
 
 class AbstractNode;
@@ -38,11 +39,12 @@ public:
 
   // Starts an immediate job (used by F6 Render when GuiLocker is already held by MainWindow).
   void startImmediate(const Tree& tree, const Hyperplane4& h1, const Hyperplane4& h2,
-                      bool clearMemo = false);
+                      const four::V3CutParams& v3 = {}, bool clearMemo = false);
 
-  // Coalesces rapid hyperplane edits behind a 150 ms single-shot debounce timer.
+  // Coalesces rapid hyperplane / V3 cut edits behind a single-shot debounce timer.
   // Emits jobAboutToStart() synchronously on the GUI thread right before dispatching.
-  void requestDebounced(const Tree& tree, const Hyperplane4& h1, const Hyperplane4& h2);
+  void requestDebounced(const Tree& tree, const Hyperplane4& h1, const Hyperplane4& h2,
+                        const four::V3CutParams& v3 = {}, int debounceMs = 150);
 
   void clearCache();
   [[nodiscard]] bool isRunning() const { return running_; }
@@ -59,7 +61,8 @@ private slots:
 
 private:
   void launchJob(std::shared_ptr<const AbstractNode> root, const std::string& docPath,
-                 const Hyperplane4& h1, const Hyperplane4& h2, bool clearMemo);
+                 const Hyperplane4& h1, const Hyperplane4& h2, const four::V3CutParams& v3,
+                 bool clearMemo);
 
   class Runner;
 
@@ -86,4 +89,5 @@ private:
   std::string pending_doc_path_;
   Hyperplane4 pending_h1_;
   Hyperplane4 pending_h2_;
+  four::V3CutParams pending_v3_{};
 };

@@ -65,7 +65,7 @@ public:
 
 public slots:
   void execute(std::shared_ptr<const AbstractNode> root, std::string docPath, Hyperplane4 h1,
-               Hyperplane4 h2, bool clearMemo)
+               Hyperplane4 h2, four::V3CutParams v3, bool clearMemo)
   {
     std::shared_ptr<const Geometry> g1;
     std::shared_ptr<const Geometry> g2;
@@ -73,8 +73,9 @@ public slots:
 
     try {
       if (root) {
-        if (clearMemo || owner_->cached_root_ != root || !owner_->cached_tree_ ||
-            !owner_->cached_geom_eval_) {
+        const bool needRebuild = clearMemo || owner_->cached_root_ != root || !owner_->cached_tree_ ||
+                                 !owner_->cached_geom_eval_;
+        if (needRebuild) {
           owner_->cached_root_ = root;
           owner_->cached_tree_ = std::make_unique<Tree>(root, docPath);
           owner_->cached_geom_eval_ = std::make_unique<GeometryEvaluator>(*owner_->cached_tree_);
@@ -85,28 +86,37 @@ public slots:
           owner_->last_g2_.reset();
         }
 
-        four::SliceEvaluator eval(*owner_->cached_tree_, *owner_->cached_geom_eval_,
-                                  owner_->cached_analyzer_);
+        const bool reuse1 = !needRebuild && sameHyperplane(owner_->last_h1_, h1);
+        const bool reuse2 = !needRebuild && sameHyperplane(owner_->last_h2_, h2);
 
-        if (sameHyperplane(owner_->last_h1_, h1)) {
+        if (reuse1 && reuse2) {
+          // Only V3 cut parameters changed: reuse both 3D slices without re-evaluating the 4D tree.
           g1 = owner_->last_g1_;
-        } else {
-          g1 = eval.evaluateGeometry(*root, h1, /*allownef=*/true);
-          finalizeManifold(g1, "H1");
-          owner_->last_h1_ = h1;
-          owner_->last_g1_ = g1;
-        }
-
-        if (sameHyperplane(owner_->last_h2_, h2)) {
           g2 = owner_->last_g2_;
         } else {
-          g2 = eval.evaluateGeometry(*root, h2, /*allownef=*/true);
-          finalizeManifold(g2, "H2");
-          owner_->last_h2_ = h2;
-          owner_->last_g2_ = g2;
+          four::SliceEvaluator eval(*owner_->cached_tree_, *owner_->cached_geom_eval_,
+                                    owner_->cached_analyzer_);
+
+          if (reuse1) {
+            g1 = owner_->last_g1_;
+          } else {
+            g1 = eval.evaluateGeometry(*root, h1, /*allownef=*/true);
+            finalizeManifold(g1, "H1");
+            owner_->last_h1_ = h1;
+            owner_->last_g1_ = g1;
+          }
+
+          if (reuse2) {
+            g2 = owner_->last_g2_;
+          } else {
+            g2 = eval.evaluateGeometry(*root, h2, /*allownef=*/true);
+            finalizeManifold(g2, "H2");
+            owner_->last_h2_ = h2;
+            owner_->last_g2_ = g2;
+          }
         }
 
-        poly2d = four::cutSlice(g1, h1, h2);
+        poly2d = four::cutSlice(g1, g2, h1, h2, v3.effectiveSource(), v3.offset, v3.flipView);
       }
     } catch (const ProgressCancelException&) {
       LOG("4D rendering cancelled.");
@@ -158,7 +168,7 @@ Slice4Worker::~Slice4Worker()
 }
 
 void Slice4Worker::startImmediate(const Tree& tree, const Hyperplane4& h1, const Hyperplane4& h2,
-                                  bool clearMemo)
+                                  const four::V3CutParams& v3, bool clearMemo)
 {
   debounce_timer_.stop();
   has_pending_ = false;
@@ -170,15 +180,17 @@ void Slice4Worker::startImmediate(const Tree& tree, const Hyperplane4& h1, const
     pending_doc_path_ = tree.getDocumentPath();
     pending_h1_ = h1;
     pending_h2_ = h2;
+    pending_v3_ = v3;
     if (clearMemo) pending_clear_cache_ = true;
     return;
   }
 
-  launchJob(tree.root(), tree.getDocumentPath(), h1, h2, clearMemo || pending_clear_cache_);
+  launchJob(tree.root(), tree.getDocumentPath(), h1, h2, v3, clearMemo || pending_clear_cache_);
   pending_clear_cache_ = false;
 }
 
-void Slice4Worker::requestDebounced(const Tree& tree, const Hyperplane4& h1, const Hyperplane4& h2)
+void Slice4Worker::requestDebounced(const Tree& tree, const Hyperplane4& h1, const Hyperplane4& h2,
+                                    const four::V3CutParams& v3, int debounceMs)
 {
   if (!tree.root()) return;
   has_pending_ = true;
@@ -186,7 +198,8 @@ void Slice4Worker::requestDebounced(const Tree& tree, const Hyperplane4& h1, con
   pending_doc_path_ = tree.getDocumentPath();
   pending_h1_ = h1;
   pending_h2_ = h2;
-  debounce_timer_.start(kDebounceMs);
+  pending_v3_ = v3;
+  debounce_timer_.start(debounceMs);
 }
 
 void Slice4Worker::clearCache()
@@ -216,22 +229,24 @@ void Slice4Worker::onDebounceTimeout()
   const auto docPath = pending_doc_path_;
   const auto h1 = pending_h1_;
   const auto h2 = pending_h2_;
+  const auto v3 = pending_v3_;
   const bool clearMemo = pending_clear_cache_;
   has_pending_ = false;
   pending_clear_cache_ = false;
 
   emit jobAboutToStart();
-  launchJob(root, docPath, h1, h2, clearMemo);
+  launchJob(root, docPath, h1, h2, v3, clearMemo);
 }
 
 void Slice4Worker::launchJob(std::shared_ptr<const AbstractNode> root, const std::string& docPath,
-                             const Hyperplane4& h1, const Hyperplane4& h2, bool clearMemo)
+                             const Hyperplane4& h1, const Hyperplane4& h2,
+                             const four::V3CutParams& v3, bool clearMemo)
 {
   running_ = true;
   QMetaObject::invokeMethod(
     runner_,
-    [runner = runner_, root = std::move(root), docPath, h1, h2, clearMemo]() {
-      runner->execute(root, docPath, h1, h2, clearMemo);
+    [runner = runner_, root = std::move(root), docPath, h1, h2, v3, clearMemo]() {
+      runner->execute(root, docPath, h1, h2, v3, clearMemo);
     },
     Qt::QueuedConnection);
 }
