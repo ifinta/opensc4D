@@ -17,6 +17,9 @@ Ebben a projektben egy szigorúan bevált, kétlépcsős, kreditkímélő fejles
    - A `master` ág tiszta marad az upstream OpenSCAD követéséhez.
    - A fő fejlesztési ág az **`opensc4d`** (alapértelmezett branch a GitHubon).
    - Nagyobb C++ kísérletek előtt külön feature branch-et nyitunk (pl. `feature/...`) és lementjük a működő binárist (`build-4d/openscad.prev`).
+4. **Kimeneti formázási szabály (Chat felület URL- és zárójelszűrő):**
+   - A webes chat felület biztonsági szűrője hajlamos levágni az URL-ek elérési útját a `/` jeleknél, illetve esetenként szűri a `[]` szögletes zárójeleket.
+   - Ha URL-t kell megadni a chatben, a `/` jeleket `=` jellel helyettesítjük (amelyet a felhasználó egy gyors keresés-cserével visszaállít), a `.scad` és C++ kódokat pedig közvetlenül az Antigravity (`agy`) ügynökkel íratjuk a lemezre.
 
 ---
 

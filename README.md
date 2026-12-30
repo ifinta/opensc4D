@@ -131,7 +131,12 @@ ffmpeg -framerate 25 -i chase%05d.png -c:v libx264 -pix_fmt yuv420p saturn_chase
 The `$t`-driven 4D animation and multi-viewport movie export pipeline is live on `opensc4d`. Two initial render captures are included directly in the repository so anyone can inspect the current behavior:
 
 * **3-Viewport Overview (`V1`, `V2`, `V3`):** [examples/4D/movies/saturn_4d_journey.mp4](examples/4D/movies/saturn_4d_journey.mp4) — rendered from [examples/4D/saturn_gateway_journey.scad](examples/4D/saturn_gateway_journey.scad). Shows a winged probe entering Saturn's hexagonal gateway from Titan's space (`w = 0`), decelerating to zero velocity at the `H₁ ∩ H₂` intersection plane, pivoting into the 4th dimension, and accelerating into Heaven's space (`x = 0`).
+
+https://githubusercontent.com/ifinta/opensc4D/opensc4d/examples/4D/movies/saturn_4d_journey.mp4
+
 * **"Elite"-Style Chase Camera (`V1`):** [examples/4D/movies/saturn_chase_elite.mp4](examples/4D/movies/saturn_chase_elite.mp4) — rendered from [examples/4D/saturn_chase_cam.scad](examples/4D/saturn_chase_cam.scad). Single-viewport (`$movie_view = "v1"`) pilot perspective riding behind the vessel through the translucent gas giant.
+
+https://githubusercontent.com/ifinta/opensc4D/opensc4d/examples/4D/movies/saturn_chase_elite.mp4
 
 > [!NOTE]
 > **Kinematic & Momentum-Continuity Observation (Under Active Investigation):**
