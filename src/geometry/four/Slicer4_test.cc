@@ -1014,24 +1014,28 @@ TEST_CASE("PlaneCut4 V3 controls: non-zero offset, CutSource::H2, flipView, and 
     checkBBox(c_h2_flip->getBoundingBox(), Vector3d(0.5, -1.0, 0.0), Vector3d(1.5, 2.0, 0.0));
     CHECK(c_h2_flip->area() == Catch::Approx(3.0).margin(kVolTol));
 
-    // Monge-unfolded crossOver across P = H1 ∩ H2 and portal-facing auto-flip verification.
+    // Continuous 90° hinge-pivot crossOver across P = H1 ∩ H2 and portal-facing auto-flip.
     auto p_ctx = parseScad(
       "union() {"
-      "  translate([ 0.24,  0.5, -0.25, 0.0]) cube([0.2, 2.0, 1.5, 0.6], center=true);"
-      "  translate([-0.24, -0.6,  0.10, 0.0]) cube([0.2, 1.0, 1.0, 0.6], center=true);"
-      "  translate([ 0.0,  -1.0,  0.50, 0.24]) cube([0.6, 1.0, 3.0, 0.2], center=true);"
+      "  translate([ 0.24,  0.5, -0.25,  0.00]) cube([0.2, 2.0, 1.5, 0.6], center=true);"
+      "  translate([-0.24, -0.6,  0.10,  0.00]) cube([0.2, 1.0, 1.0, 0.6], center=true);"
+      "  translate([ 0.0,  -1.0,  0.50,  0.24]) cube([0.6, 1.0, 3.0, 0.2], center=true);"
+      "  translate([ 0.0,   0.5, -0.50, -0.24]) cube([0.6, 2.0, 2.0, 0.2], center=true);"
       "}");
     four::SliceEvaluator p_eval(*p_ctx.tree, *p_ctx.geom_eval);
     auto pg1 = p_eval.evaluateGeometry(*p_ctx.root, h1, f1);
     auto pg2 = p_eval.evaluateGeometry(*p_ctx.root, h2, f2);
 
+    // entryBranch = +1 (+x entry in H1) automatically unfolds onto s2 = -1 (-w Heaven exit in H2).
     four::V3CutParams p;
     p.crossOver = true;
     p.source = four::CutSource::H2;  // ignored while crossOver is true
+    CHECK(p.entryBranch == 1);
+    CHECK(p.exitBranch(h1, h2) == -1);
     p.offset = -0.24;
     CHECK(p.effectiveSource() == four::CutSource::H1);
-    CHECK(p.effectiveOffset() == Catch::Approx(0.24).margin(1e-12));
-    CHECK_FALSE(p.effectiveFlipView());
+    CHECK(p.effectiveOffset(h1, h2) == Catch::Approx(0.24).margin(1e-12));
+    CHECK_FALSE(p.effectiveFlipView(h1, h2));
     auto cross1 = four::cutSlice(pg1, pg2, h1, h2, p);
     REQUIRE(cross1 != nullptr);
     // Hits the +x = +0.24 box in H1 (NOT the -x = -0.24 box).
@@ -1040,18 +1044,49 @@ TEST_CASE("PlaneCut4 V3 controls: non-zero offset, CutSource::H2, flipView, and 
 
     p.offset = 0.0;
     CHECK(p.effectiveSource() == four::CutSource::H1);
-    CHECK(p.effectiveOffset() == Catch::Approx(0.0).margin(1e-12));
-    CHECK_FALSE(p.effectiveFlipView());
+    CHECK(p.effectiveOffset(h1, h2) == Catch::Approx(0.0).margin(1e-12));
+    CHECK_FALSE(p.effectiveFlipView(h1, h2));
 
     p.offset = 0.24;
     CHECK(p.effectiveSource() == four::CutSource::H2);
-    CHECK(p.effectiveOffset() == Catch::Approx(0.24).margin(1e-12));
-    CHECK_FALSE(p.effectiveFlipView());
+    CHECK(p.effectiveOffset(h1, h2) == Catch::Approx(-0.24).margin(1e-12));
+    CHECK(p.effectiveFlipView(h1, h2));
     auto cross2 = four::cutSlice(pg1, pg2, h1, h2, p);
     REQUIRE(cross2 != nullptr);
+    // Hits the -w = -0.24 box in H2 (y in [-0.5, 1.5], z in [-1.5, 0.5]); auto-flip mirrors y.
+    checkBBox(cross2->getBoundingBox(), Vector3d(-1.5, -1.5, 0.0), Vector3d(0.5, 0.5, 0.0), 1e-8);
+    CHECK(cross2->area() == Catch::Approx(4.0).margin(kVolTol));
+
+    // entryBranch = -1 (-x entry in H1) automatically unfolds onto s2 = +1 (+w exit in H2).
+    p.entryBranch = -1;
+    CHECK(p.exitBranch(h1, h2) == 1);
+    p.offset = -0.24;
+    CHECK(p.effectiveSource() == four::CutSource::H1);
+    CHECK(p.effectiveOffset(h1, h2) == Catch::Approx(-0.24).margin(1e-12));
+    CHECK(p.effectiveFlipView(h1, h2));
+    auto cross_neg_h1 = four::cutSlice(pg1, pg2, h1, h2, p);
+    REQUIRE(cross_neg_h1 != nullptr);
+    // Hits the -x = -0.24 box in H1; auto-flip mirrors y in [-1.1, -0.1] -> [0.1, 1.1].
+    checkBBox(cross_neg_h1->getBoundingBox(), Vector3d(0.1, -0.4, 0.0), Vector3d(1.1, 0.6, 0.0),
+              1e-8);
+    CHECK(cross_neg_h1->area() == Catch::Approx(1.0).margin(kVolTol));
+
+    p.offset = 0.24;
+    CHECK(p.effectiveSource() == four::CutSource::H2);
+    CHECK(p.effectiveOffset(h1, h2) == Catch::Approx(0.24).margin(1e-12));
+    CHECK_FALSE(p.effectiveFlipView(h1, h2));
+    auto cross_neg_h2 = four::cutSlice(pg1, pg2, h1, h2, p);
+    REQUIRE(cross_neg_h2 != nullptr);
     // Hits the +w = +0.24 box in H2.
-    checkBBox(cross2->getBoundingBox(), Vector3d(-1.5, -1.0, 0.0), Vector3d(-0.5, 2.0, 0.0));
-    CHECK(cross2->area() == Catch::Approx(3.0).margin(kVolTol));
+    checkBBox(cross_neg_h2->getBoundingBox(), Vector3d(-1.5, -1.0, 0.0), Vector3d(-0.5, 2.0, 0.0));
+    CHECK(cross_neg_h2->area() == Catch::Approx(3.0).margin(kVolTol));
+
+    // Verify tilted H3 (x = w, n = [-1, 0, 0, 1]/sqrt(2)): prod < 0 so s2 == s1.
+    const auto h3 = *Hyperplane4::make(Vector4d(-1, 0, 0, 1), 0.0);
+    p.entryBranch = -1;
+    CHECK(p.exitBranch(h1, h3) == -1);
+    p.entryBranch = 1;
+    CHECK(p.exitBranch(h1, h3) == 1);
 
     // With crossOver = false and effectiveOffset() < 0, autoFlipTowardPortal flips automatically.
     four::V3CutParams af;

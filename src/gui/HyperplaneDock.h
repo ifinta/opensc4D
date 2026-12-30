@@ -80,6 +80,8 @@ private:
   QCheckBox *v3FlipCheck_{nullptr};
   QCheckBox *v3AutoFlipCheck_{nullptr};
   QCheckBox *v3CrossOverCheck_{nullptr};
+  QRadioButton *v3EntryPosRadio_{nullptr};
+  QRadioButton *v3EntryNegRadio_{nullptr};
   QDoubleSpinBox *v3OffsetSpin_{nullptr};
   QSlider *v3OffsetSlider_{nullptr};
   QDoubleSpinBox *v3MinSpin_{nullptr};

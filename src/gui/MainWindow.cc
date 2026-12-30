@@ -4804,7 +4804,8 @@ void MainWindow::updatePreviewV3Cut()
       cachedHp = activeHp;
     }
 
-    this->rootCutPoly = four::cutSlice(cachedGeom, activeFrame, *cut, v3);
+    this->rootCutPoly = four::cutSlice(cachedGeom, activeFrame, *cut, v3.effectiveOffset(h1, h2),
+                                       v3.effectiveFlipView(h1, h2));
     this->cutRenderer3 = (this->rootCutPoly && !this->rootCutPoly->isEmpty())
                            ? std::make_shared<PolySetRenderer>(this->rootCutPoly)
                            : nullptr;

@@ -34,6 +34,22 @@
 
 namespace four {
 
+int V3CutParams::exitBranch(const Hyperplane4& h1, const Hyperplane4& h2) const
+{
+  const int s1 = normalizedEntryBranch();
+  const auto cut = four::cutFrame(h1, h2);
+  if (!cut) return -s1;
+  const HyperFrame f1 = four::frame(h1);
+  const HyperFrame f2 = four::frame(h2);
+  const Vector3d m1 = (f1.E.transpose() * cut->F.col(0)).cross(f1.E.transpose() * cut->F.col(1));
+  const Vector3d m2 = (f2.E.transpose() * cut->F.col(0)).cross(f2.E.transpose() * cut->F.col(1));
+  const Vector4d em1 = f1.E * m1;
+  const Vector4d em2 = f2.E * m2;
+  const double prod = h2.n.dot(em1) * h1.n.dot(em2);
+  if (!std::isfinite(prod) || std::abs(prod) <= 1e-12) return -s1;
+  return (prod > 0.0) ? -s1 : s1;
+}
+
 std::shared_ptr<const Polygon2d> slice3DAtZ0(const std::shared_ptr<const Geometry>& geom3,
                                              const Transform3d& T)
 {
@@ -148,8 +164,8 @@ std::shared_ptr<const Polygon2d> cutSlice(const std::shared_ptr<const Geometry>&
                                           const Hyperplane4& h1, const Hyperplane4& h2,
                                           const V3CutParams& params)
 {
-  return cutSlice(g1, g2, h1, h2, params.effectiveSource(), params.effectiveOffset(),
-                  params.effectiveFlipView());
+  return cutSlice(g1, g2, h1, h2, params.effectiveSource(), params.effectiveOffset(h1, h2),
+                  params.effectiveFlipView(h1, h2));
 }
 
 std::shared_ptr<const Polygon2d> cutSlice(const std::shared_ptr<const Geometry>& geom3,
@@ -220,6 +236,41 @@ void updateFromFileContext(const std::shared_ptr<const FileContext>& context, Sc
   applyNumber("$v3_offset", state.v3.offset, state.v3Modified);
   applyBool("$v3_crossover", state.v3.crossOver, state.v3Modified);
   applyBool("$v3_flip", state.v3.flipView, state.v3Modified);
+
+  if (const auto v = context->lookup_local_variable("$v3_entry_branch");
+      v && v->type() != Value::Type::UNDEFINED) {
+    if (v->type() == Value::Type::NUMBER && std::isfinite(v->toDouble())) {
+      const double d = v->toDouble();
+      if (d == 1.0) {
+        state.v3.entryBranch = 1;
+        state.v3Modified = true;
+      } else if (d == -1.0) {
+        state.v3.entryBranch = -1;
+        state.v3Modified = true;
+      } else {
+        LOG(message_group::Warning,
+            "Invalid $v3_entry_branch=%1$s: expected +1, -1, \"+m\", or \"-m\"",
+            v->toEchoString());
+      }
+    } else if (v->type() == Value::Type::STRING) {
+      const std::string s = toLower(v->toString());
+      if (s == "+m" || s == "+m1" || s == "m" || s == "+1" || s == "1") {
+        state.v3.entryBranch = 1;
+        state.v3Modified = true;
+      } else if (s == "-m" || s == "-m1" || s == "-1") {
+        state.v3.entryBranch = -1;
+        state.v3Modified = true;
+      } else {
+        LOG(message_group::Warning,
+            "Invalid $v3_entry_branch=%1$s: expected +1, -1, \"+m\", or \"-m\"",
+            v->toEchoString());
+      }
+    } else {
+      LOG(message_group::Warning,
+          "Unable to convert $v3_entry_branch=%1$s to +1, -1, \"+m\", or \"-m\"",
+          v->toEchoString());
+    }
+  }
 
   if (const auto v = context->lookup_local_variable("$v3_source");
       v && v->type() != Value::Type::UNDEFINED) {

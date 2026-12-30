@@ -9,6 +9,7 @@
 
 #pragma once
 
+#include <cmath>
 #include <memory>
 
 #include "geometry/Geometry.h"
@@ -29,6 +30,14 @@ struct V3CutParams {
   bool flipView{false};
   bool crossOver{false};
   bool autoFlipTowardPortal{true};
+  int entryBranch{1};  // +1 for +m₁ entry, -1 for -m₁ entry when crossOver is true
+
+  [[nodiscard]] int normalizedEntryBranch() const { return (entryBranch < 0) ? -1 : 1; }
+
+  // Derived exit branch s₂ ∈ {+1, -1} in H₂ for a continuous, monotonic rotation in the (n₁, n₂)
+  // plane without reversing angular momentum: s₂ = -s₁ * sign((n₂ · (E₁ m₁)) * (n₁ · (E₂ m₂))).
+  // Defaults to -s₁ if H₁ and H₂ are parallel or degenerate.
+  [[nodiscard]] int exitBranch(const Hyperplane4& h1, const Hyperplane4& h2) const;
 
   [[nodiscard]] CutSource effectiveSource() const
   {
@@ -38,13 +47,30 @@ struct V3CutParams {
     return source;
   }
 
-  [[nodiscard]] double effectiveOffset() const
+  [[nodiscard]] double effectiveOffset(const Hyperplane4& h1, const Hyperplane4& h2) const
   {
     if (crossOver) {
-      const double val = (offset <= 0.0) ? -offset : offset;
+      const int branch = (offset <= 0.0) ? normalizedEntryBranch() : exitBranch(h1, h2);
+      const double val = static_cast<double>(branch) * std::abs(offset);
       return (val == 0.0) ? 0.0 : val;
     }
     return offset;
+  }
+
+  [[nodiscard]] double effectiveOffset() const
+  {
+    if (crossOver) {
+      const int branch = (offset <= 0.0) ? normalizedEntryBranch() : -normalizedEntryBranch();
+      const double val = static_cast<double>(branch) * std::abs(offset);
+      return (val == 0.0) ? 0.0 : val;
+    }
+    return offset;
+  }
+
+  [[nodiscard]] bool effectiveFlipView(const Hyperplane4& h1, const Hyperplane4& h2) const
+  {
+    const bool autoFlip = autoFlipTowardPortal && (effectiveOffset(h1, h2) < 0.0);
+    return flipView != autoFlip;
   }
 
   [[nodiscard]] bool effectiveFlipView() const
@@ -68,8 +94,8 @@ struct Script4State {
 };
 
 // Evaluates top-level 4D special variables ($h1_n, $h1_d, $h2_n, $h2_d, $v3_offset,
-// $v3_source, $v3_crossover, $v3_flip, $movie_view) from `context`, updating `state` in place
-// for any variable assigned a non-undef value.
+// $v3_source, $v3_crossover, $v3_entry_branch, $v3_flip, $movie_view) from `context`, updating
+// `state` in place for any variable assigned a non-undef value.
 void updateFromFileContext(const std::shared_ptr<const FileContext>& context, Script4State& state);
 
 // Shared helper: transforms a 3D geometry by T and slices it at z = 0, returning a sanitized Polygon2d.

@@ -339,6 +339,10 @@ void HyperplaneDock::resetDefaults()
   if (v3FlipCheck_) v3FlipCheck_->setChecked(false);
   if (v3AutoFlipCheck_) v3AutoFlipCheck_->setChecked(true);
   if (v3CrossOverCheck_) v3CrossOverCheck_->setChecked(false);
+  if (v3EntryPosRadio_) v3EntryPosRadio_->setChecked(true);
+  if (v3EntryNegRadio_) v3EntryNegRadio_->setChecked(false);
+  if (v3EntryPosRadio_) v3EntryPosRadio_->setEnabled(false);
+  if (v3EntryNegRadio_) v3EntryNegRadio_->setEnabled(false);
   if (v3OffsetSpin_) v3OffsetSpin_->setValue(0.0);
   syncV3SliderFromSpin();
   updating_ui_ = false;
@@ -371,12 +375,28 @@ QWidget *HyperplaneDock::buildV3CutBox()
   srcRow->addWidget(v3FlipCheck_);
   vbox->addLayout(srcRow);
 
-  // Row 2: Portal cross-over & auto-flip toggles
+  // Row 2: Portal cross-over, H₁ entry branch selector, & auto-flip toggle
   v3CrossOverCheck_ = new QCheckBox(tr("Cross into other world at 0"), v3GroupBox_);
   v3CrossOverCheck_->setToolTip(
-    tr("Unfolds across the P = H₁ ∩ H₂ hinge: offset ≤ 0 cuts +m in H₁ at −offset, "
-       "and offset > 0 cuts +m in H₂ at +offset."));
+    tr("Continuous 90° hinge pivot across P = H₁ ∩ H₂: offset ≤ 0 cuts H₁ on the selected "
+       "entry branch (±m), and offset > 0 automatically exits into H₂ on the derived "
+       "momentum-continuous branch."));
   vbox->addWidget(v3CrossOverCheck_);
+
+  auto *entryRow = new QHBoxLayout();
+  entryRow->addWidget(new QLabel(tr("Entry branch (H₁):"), v3GroupBox_));
+  v3EntryPosRadio_ = new QRadioButton(tr("+m"), v3GroupBox_);
+  v3EntryNegRadio_ = new QRadioButton(tr("-m"), v3GroupBox_);
+  v3EntryPosRadio_->setChecked(true);
+  v3EntryPosRadio_->setEnabled(false);
+  v3EntryNegRadio_->setEnabled(false);
+  auto *entryGroup = new QButtonGroup(v3GroupBox_);
+  entryGroup->addButton(v3EntryPosRadio_);
+  entryGroup->addButton(v3EntryNegRadio_);
+  entryRow->addWidget(v3EntryPosRadio_);
+  entryRow->addWidget(v3EntryNegRadio_);
+  entryRow->addStretch(1);
+  vbox->addLayout(entryRow);
 
   v3AutoFlipCheck_ = new QCheckBox(tr("Auto-flip view toward portal (< 0)"), v3GroupBox_);
   v3AutoFlipCheck_->setChecked(true);
@@ -437,6 +457,8 @@ QWidget *HyperplaneDock::buildV3CutBox()
   connect(v3FlipCheck_, &QCheckBox::toggled, this, [this](bool) { onV3ControlsChanged(); });
   connect(v3AutoFlipCheck_, &QCheckBox::toggled, this, [this](bool) { onV3ControlsChanged(); });
   connect(v3CrossOverCheck_, &QCheckBox::toggled, this, [this](bool) { onV3ControlsChanged(); });
+  connect(v3EntryPosRadio_, &QRadioButton::toggled, this, [this](bool) { onV3ControlsChanged(); });
+  connect(v3EntryNegRadio_, &QRadioButton::toggled, this, [this](bool) { onV3ControlsChanged(); });
   connect(v3OffsetSpin_, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
           [this](double) { onV3ControlsChanged(); });
   connect(v3OffsetSlider_, &QSlider::valueChanged, this, &HyperplaneDock::onV3SliderChanged);
@@ -460,6 +482,10 @@ void HyperplaneDock::setV3CutParams(const four::V3CutParams& params, bool emitSi
   if (v3FlipCheck_) v3FlipCheck_->setChecked(v3_.flipView);
   if (v3AutoFlipCheck_) v3AutoFlipCheck_->setChecked(v3_.autoFlipTowardPortal);
   if (v3CrossOverCheck_) v3CrossOverCheck_->setChecked(v3_.crossOver);
+  if (v3EntryPosRadio_) v3EntryPosRadio_->setChecked(v3_.normalizedEntryBranch() > 0);
+  if (v3EntryNegRadio_) v3EntryNegRadio_->setChecked(v3_.normalizedEntryBranch() < 0);
+  if (v3EntryPosRadio_) v3EntryPosRadio_->setEnabled(v3_.crossOver);
+  if (v3EntryNegRadio_) v3EntryNegRadio_->setEnabled(v3_.crossOver);
   if (v3OffsetSpin_) v3OffsetSpin_->setValue(v3_.offset);
   syncV3SliderFromSpin();
   updating_ui_ = prev;
@@ -547,11 +573,14 @@ void HyperplaneDock::onV3ControlsChanged()
   if (v3FlipCheck_) v3_.flipView = v3FlipCheck_->isChecked();
   if (v3AutoFlipCheck_) v3_.autoFlipTowardPortal = v3AutoFlipCheck_->isChecked();
   if (v3CrossOverCheck_) v3_.crossOver = v3CrossOverCheck_->isChecked();
+  if (v3EntryNegRadio_) v3_.entryBranch = v3EntryNegRadio_->isChecked() ? -1 : 1;
   if (v3OffsetSpin_) v3_.offset = v3OffsetSpin_->value();
 
   updating_ui_ = true;
   if (v3SourceH1Radio_) v3SourceH1Radio_->setEnabled(!v3_.crossOver);
   if (v3SourceH2Radio_) v3SourceH2Radio_->setEnabled(!v3_.crossOver);
+  if (v3EntryPosRadio_) v3EntryPosRadio_->setEnabled(v3_.crossOver);
+  if (v3EntryNegRadio_) v3EntryNegRadio_->setEnabled(v3_.crossOver);
   syncV3SliderFromSpin();
   updating_ui_ = false;
 
@@ -573,13 +602,20 @@ void HyperplaneDock::updateStatusLabels()
   if (v3StatusLabel_) {
     const four::CutSource eff = v3_.effectiveSource();
     const QString srcText = (eff == four::CutSource::H1) ? tr("H₁") : tr("H₂");
-    const double effOff = v3_.effectiveOffset();
+    const double effOff = v3_.effectiveOffset(h1_, h2_);
     const double dispOff = (std::abs(effOff) < 5e-4) ? 0.0 : effOff;
     const QString offText =
       QString("%1%2").arg(dispOff >= 0.0 ? "+" : "", QString::number(dispOff, 'f', 3));
-    QString text = tr("Active: %1%2, offset = %3")
-                     .arg(srcText, v3_.crossOver ? tr(" (portal)") : QString(), offText);
-    if (v3_.effectiveFlipView()) text += tr(", flipped");
+    const QString entryText =
+      (v3_.normalizedEntryBranch() > 0) ? QStringLiteral("+m") : QStringLiteral("-m");
+    const QString exitText =
+      (v3_.exitBranch(h1_, h2_) > 0) ? QStringLiteral("→ +m") : QStringLiteral("→ -m");
+    QString text = v3_.crossOver
+                     ? tr("Active: %1 (portal: H₁ %2 %3 H₂), offset = %4")
+                         .arg(srcText, entryText, exitText, offText)
+                     : tr("Active: %1, offset = %2 (H₂ exit: %3)")
+                         .arg(srcText, offText, exitText);
+    if (v3_.effectiveFlipView(h1_, h2_)) text += tr(", flipped");
     v3StatusLabel_->setText(text);
   }
 }
