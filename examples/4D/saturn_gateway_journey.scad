@@ -29,19 +29,22 @@ u1 = smooth_quintic($t / t1_end);
 u2 = smooth_quintic(($t - t1_end) / (t2_end - t1_end));
 u3 = smooth_quintic(($t - t2_end) / (1.0 - t2_end));
 
-// --- 4D ÚTVONAL ÉS HIPERSÍK-FORGÁS ---
-// Az utazó 3D terének (H1) dőlésszöge az XW síkban (0° = Titan tér -> 90° = Heaven tér)
-pivot_angle = 90 * u2;
-
-// H1 metszőhipersík normálvektora követi az utazó befordulását:
-// t <= 0.35: [0, 0, 0, 1] (w = 0, Titan világa)
-// t >= 0.65: [1, 0, 0, 0] (x = 0, Heaven világa)
-$h1_n = [sin(pivot_angle), 0, 0, cos(pivot_angle)];
+// --- 4D ÚTVONAL ÉS RÖGZÍTETT HIPERSÍKOK ---
+// A két 3D metszőhipersík végig rögzítve marad a saját világában:
+//   V1 (H1: w = 0) -> Titan világa (X, Y, Z)
+//   V2 (H2: x = 0) -> Heaven világa (Y, Z, W)
+//   V3 (P = H1 ∩ H2) -> közös YZ metszéssík (offset = 0)
+$h1_n = [0, 0, 0, 1];
 $h1_d = 0.0;
 
-// H2 rögzítve a Heaven világán (x = 0), hogy összehasonlítható legyen
 $h2_n = [1, 0, 0, 0];
 $h2_d = 0.0;
+
+$v3_offset    = 0.0;
+$v3_crossover = false;
+
+// Az űrhajó elfordulása az XW síkban (0° = Titan tér -> 90° = Heaven tér)
+pivot_angle = 90 * u2;
 
 // Az űrhajó pozíciója a 4D térben:
 // 1. szakasz: x = 4.5 -> 0.0 (w = 0)
@@ -50,12 +53,11 @@ $h2_d = 0.0;
 ship_x = 4.5 * (1.0 - u1);
 ship_w = 4.8 * u3;
 
-// Kamera követi az űrhajót az utazó 3D terében (V1)
-// A V1 keretben az első tengely a [cos(pivot), 0, 0, -sin(pivot)] irányba fordul át
-ship_local_axis = ship_x * cos(pivot_angle) + ship_w * sin(pivot_angle);
-$vpt = [ship_x * 0.65, 0.2 * (1 - u1) - 0.3 * u3, 0.15 * (1 - u3) + ship_w * 0.65];
-$vpr = [68, 0, 105 - 15 * u2];
-$vpd = 8.5 - 3.8 * u1 + 4.2 * u3;
+// Teljesen statikus kamera mindhárom nézethez (nem függ $t-től)
+// Befogja Szaturnuszt, az 5 gyűrűt, Titánt (V1), Heavent (V2) és a teljes 4.5 -> 0 -> 4.8 pályát
+$vpt = [0.6, 0.0, 0.9];
+$vpr = [64, 0, 42];
+$vpd = 19.5;
 
 // --- PARAMÉTEREK A SZATURNUSZ-RENDSZERHEZ ---
 saturn_r     = 1.1;
