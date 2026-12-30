@@ -91,6 +91,37 @@ QT_QPA_PLATFORM=xcb ./build-4d/openscad --enable=4d examples/4D/saturn_4d_rings.
 
 ---
 
+## 4D Animation & Movie Export (`$t`)
+
+Scripts can drive hyperplane orientations, intersection-plane offsets, and movie capture directly using OpenSCAD's `$t` timeline variable. When a script assigns any of these special variables, the **4D Hyperplanes** dock sliders track the live `$t`-driven values automatically:
+
+| Variable | Type | Effect |
+| :--- | :--- | :--- |
+| `$h1_n`, `$h1_d` | `vec4`, number | Override `H₁` hyperplane normal (auto-normalized) and signed offset. |
+| `$h2_n`, `$h2_d` | `vec4`, number | Override `H₂` hyperplane normal (auto-normalized) and signed offset. |
+| `$v3_offset` | number | Shift the `V3` cutting plane along its normal inside the active 3D slice. |
+| `$v3_source` | `"h1"` \| `"h2"` | Select which 3D hyperplane slice `V3` cuts. |
+| `$v3_crossover` | bool | Enable Monge-unfolded portal cross-over across `0` (`H₁` ↔ `H₂`). |
+| `$v3_flip` | bool | Mirror `V3`'s horizontal axis to inspect from the opposite side. |
+| `$movie_view` | `"all"` \| `"v1"` \| `"v2"` \| `"v3"` | Choose composite 3-viewport capture (`"all"`, default) or a single viewport for animation dumps. |
+
+### Included Animation Examples
+
+- **`examples/4D/saturn_gateway_journey.scad`** — 3-viewport overview (`$movie_view = "all"`) of a winged spacecraft executing a smooth `smooth_quintic` 3-phase flight from Titan (`H₁: w = 0`) through translucent Saturn's North Hexagonal Gateway into Heaven (`H₂: x = 0`), with a smooth `$vpd` zoom-in during braking and the 90° `XW` pivot.
+- **`examples/4D/saturn_chase_cam.scad`** — Single-viewport *Elite*-style dorsal chase camera (`$movie_view = "v1"`) whose `H₁` hyperplane rotates dynamically with the ship's 4D `XW` orientation so you ride directly behind the ship into the hexagonal shaft and out into Heaven.
+
+### Rendering MP4 Movies (CLI + `ffmpeg`)
+
+```bash
+QT_QPA_PLATFORM=xcb ./build-4d/openscad --enable=4d --animate 180 \
+  --imgsize=1280,720 -o frame.png examples/4D/saturn_gateway_journey.scad
+ffmpeg -framerate 30 -i frame%05d.png -c:v libx264 -pix_fmt yuv420p saturn_journey.mp4
+```
+
+*(Swap in `examples/4D/saturn_chase_cam.scad` for the full-screen chase-camera movie, or pass `--view4 cut` to export only the 2D `V3` cross-section sequence.)*
+
+---
+
 ## Known Limitations & Architectural Trade-offs
 
 - **3D Ray-Tracing / Portal Trade-off:** `opensc4D` intentionally reuses OpenSCAD's standard 3D renderer (`OpenCSG` / `Manifold`) on individual 3D hyperplane slices rather than implementing a full 4D ray-tracer. This keeps the codebase clean, fast, and aligned with upstream OpenSCAD, at the cost of one visual limitation: light rays stay inside the currently viewed 3D slice. Looking straight through a hollow cavity that reaches the `H₁ ∩ H₂` intersection plane reveals the *opposite side of the same 3D slice* (for example, seeing Titan through a through-tunnel in `H₁`) instead of rendering light rays crossing into the adjacent 3D hyperplane (such as seeing *Heaven* or *Hell*).
