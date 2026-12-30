@@ -56,15 +56,17 @@ ship_x = 4.5 * (1.0 - u1);
 ship_w = 4.8 * u3;
 
 // Rögzített középpontú és szögű kamera — csak a $vpd távolság közelít simán:
-//   t: 0.00 -> 0.12 : távoli áttekintés ($vpd = 12.5)
-//   t: 0.12 -> 0.35 : ráközelítés fékezés közben (12.5 -> 4.2)
+//   t: 0.00 -> 0.12 : távoli áttekintés ($vpd = 25.0 — Titán V1-ben és Heaven V2-ben is jól látszik)
+//   t: 0.12 -> 0.35 : ráközelítés fékezés közben (25.0 -> 4.2)
 //   t: 0.35 -> 0.65 : közeli fókusz a 4D befordulás alatt ($vpd = 4.2)
-//   t: 0.65 -> 0.80 : visszatávolodás a kigyorsításhoz (4.2 -> 12.5)
-zoom_in  = smooth_quintic(($t - 0.12) / (t1_end - 0.12));
-zoom_out = smooth_quintic(($t - t2_end) / (0.80 - t2_end));
+//   t: 0.65 -> 0.80 : visszatávolodás a kigyorsításhoz (4.2 -> 25.0)
+vpd_wide  = 25.0;
+vpd_close = 4.2;
+zoom_in   = smooth_quintic(($t - 0.12) / (t1_end - 0.12));
+zoom_out  = smooth_quintic(($t - t2_end) / (0.80 - t2_end));
 $vpt = [0, 0, 0];
 $vpr = [68, 0, 115];
-$vpd = 12.5 - (12.5 - 4.2) * (zoom_in - zoom_out);
+$vpd = vpd_wide - (vpd_wide - vpd_close) * (zoom_in - zoom_out);
 
 // --- PARAMÉTEREK A SZATURNUSZ-RENDSZERHEZ ---
 saturn_r     = 1.1;
