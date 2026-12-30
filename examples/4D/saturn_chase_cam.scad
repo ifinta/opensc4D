@@ -1,24 +1,29 @@
 // =============================================================================
-// saturn_chase_cam.scad — "Elite"-Style Chase-Camera 4D Gateway Flight
+// saturn_chase_cam.scad — Co-Rotating "Elite"-Style Chase-Camera 4D Flight
 //
 // Copyright (C) 2020–2026 István Finta (ifinta)
 // License: GNU General Public License v2.0 or later (GPLv2+); see ../../COPYING
 //          and ../../NOTICE.md for full attribution and licensing terms.
 //
 // Single-viewport ("v1") pilot/chase-camera companion to saturn_gateway_journey.scad:
-//   - H1 follows the spacecraft's 4D XW orientation ($h1_n = [sin(p), 0, 0, cos(p)]),
-//     so V1 smoothly tracks the ship's active 3D hyperplane throughout the flight.
-//   - Phase 1 (t: 0.00 -> 0.35): Approach in Titan's space (H1: w=0), enter Hex shaft,
-//                                smoothly decelerate to v = 0 at H1 ∩ H2 (origin).
-//   - Phase 2 (t: 0.35 -> 0.65): Zero-translation 90° pivot in the XW plane inside
-//                                translucent Saturn, aligning with Heaven's exit shaft.
-//   - Phase 3 (t: 0.65 -> 1.00): Smoothly accelerate out along +W into Heaven's 3D
-//                                space (H2: x=0), revealing the Heaven planet ahead.
+//   - H1 rotates continuously with the ship's 4D XW orientation:
+//       $h1_n = [sin(pivot_angle), 0, 0, cos(pivot_angle)], $h1_d = 0.0
+//   - The camera tracks the ship's exact 3D position inside four::frame(H1) and
+//     co-rotates with its forward vector AND axial roll across the 4D transition.
+//   - 4-stage C2 smooth_quintic zoom & flight schedule:
+//       Stage 1 (t: 0.00 -> 0.15): Wide framing ($vpd = 9.5) showing Titan, 5 rings,
+//                                  translucent Saturn, and the ship at x = 7.5.
+//       Stage 2 (t: 0.15 -> 0.40): Smooth zoom-in ($vpd: 9.5 -> 1.8) entering the hex
+//                                  shaft and braking to v = 0 at H1 ∩ H2 (origin).
+//       Stage 3 (t: 0.40 -> 0.65): Close-up hold ($vpd = 1.8) during the 90° XW pivot
+//                                  and 180° axial roll inside translucent Saturn.
+//       Stage 4 (t: 0.65 -> 1.00): Accelerate out along +W (0 -> 12.0) while zooming out
+//                                  ($vpd: 1.8 -> 16.5), framing the rings and Heaven.
 //
-// Render movie via CLI + ffmpeg:
-//   QT_QPA_PLATFORM=xcb ./build-4d/openscad --enable=4d --animate 180 \
+// Render movie via CLI + ffmpeg (8 s at 25 fps):
+//   QT_QPA_PLATFORM=xcb ./build-4d/openscad --enable=4d --animate 200 \
 //     --imgsize=1280,720 -o chase.png examples/4D/saturn_chase_cam.scad
-//   ffmpeg -framerate 30 -i chase%05d.png -c:v libx264 -pix_fmt yuv420p saturn_chase.mp4
+//   ffmpeg -framerate 25 -i chase%05d.png -c:v libx264 -pix_fmt yuv420p saturn_chase.mp4
 // =============================================================================
 
 $fn = 22;
@@ -27,24 +32,43 @@ $movie_view = "v1";
 // --- SIMA S-GÖRBE (C2 folytonos gyorsulás/lassulás: v(0)=0, v(1)=0, a(0)=0, a(1)=0) ---
 function clamp01(u) = max(0, min(1, u));
 function smooth_quintic(u) = let(c = clamp01(u)) c * c * c * (c * (c * 6 - 15) + 10);
+function v_cross(a, b) = [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0]
+];
 
-// --- 3 SZAKASZ IDŐPONTJAI ---
-t1_end = 0.35; // Megérkezés és megállás a metszéssíknál
-t2_end = 0.65; // Befordulás befejezése a Heaven kijárat felé
+// Pontos OpenSCAD $vpr = [rx, ry, rz] kinyerése a GLView kamera-ortogonális bázisából:
+//   M = R_x(90 - rx) * R_y(-ry) * R_z(-rz), sorai: [r_cam, f_cam, u_cam]
+function vpr_from_axes(r_cam, f_cam, u_cam) =
+    let(
+        b = asin(max(-1, min(1, r_cam[2]))),
+        cb = cos(b),
+        a = (abs(cb) > 1e-6) ? atan2(-f_cam[2], u_cam[2]) : atan2(u_cam[1], u_cam[0]),
+        g = (abs(cb) > 1e-6) ? atan2(-r_cam[1], r_cam[0]) : 0
+    )
+    [90 - a, -b, -g];
 
-// Szakasz-paraméterek [0..1]
-u1 = smooth_quintic($t / t1_end);
-u2 = smooth_quintic(($t - t1_end) / (t2_end - t1_end));
-u3 = smooth_quintic(($t - t2_end) / (1.0 - t2_end));
+// --- 4-SZAKASZOS IDŐPONTBONTÁS ---
+t_zoom_in_start = 0.15; // Stage 1 vége: ráközelítés kezdete
+t1_end          = 0.40; // Stage 2 vége: megállás a metszéssíknál
+t2_end          = 0.65; // Stage 3 vége: 90° XW forduló + 180° axiális hengeredés vége
+
+// Mozgási és forgási S-görbék [0..1]
+u_approach = smooth_quintic($t / t1_end);
+u_pivot    = smooth_quintic(($t - t1_end) / (t2_end - t1_end));
+u_depart   = smooth_quintic(($t - t2_end) / (1.00 - t2_end));
+
+// Kamera-közelítés / távolodás S-görbéi [0..1]
+zoom_in  = smooth_quintic(($t - t_zoom_in_start) / (t1_end - t_zoom_in_start));
+zoom_out = smooth_quintic(($t - t2_end) / (1.00 - t2_end));
 
 // --- 4D ÚTVONAL ÉS KÖVETŐ H1 HIPERSÍK ---
-// Az űrhajó elfordulása az XW síkban (0° = Titan tér -> 90° = Heaven tér)
-pivot_angle = 90 * u2;
-// Enyhe axiális dőlés/szintezés a hatszögletű akna előtt + 60°-os indexelő forgás a középpontban
-roll_angle  = -35 * (1.0 - smooth_quintic($t / 0.22)) + 60 * u2;
+pivot_angle = 90 * u_pivot;   // 0° (Titan tér) -> 90° (Heaven tér)
+roll_angle  = 180 * u_pivot;  // Sima 180°-os axiális hengeredés a hatszögletű aknában
 
 // H1 követi a hajó aktív 3D terét:
-//   t <= 0.35: [0, 0, 0, 1] (w = 0, Titan világa)
+//   t <= 0.40: [0, 0, 0, 1] (w = 0, Titan világa)
 //   t >= 0.65: [1, 0, 0, 0] (x = 0, Heaven világa)
 $h1_n = [sin(pivot_angle), 0, 0, cos(pivot_angle)];
 $h1_d = 0.0;
@@ -57,19 +81,38 @@ $v3_offset    = 0.0;
 $v3_crossover = false;
 
 // Az űrhajó pozíciója a 4D térben:
-// 1. szakasz: x = 4.5 -> 0.0 (w = 0)
-// 2. szakasz: x = 0.0, w = 0.0 (áll és fordul)
-// 3. szakasz: w = 0.0 -> 4.8 (x = 0)
-ship_x = 4.5 * (1.0 - u1);
-ship_w = 4.8 * u3;
+//   Megközelítés: x = 7.5 -> 0.0 (w = 0)
+//   Forduló:      x = 0.0, w = 0.0 (áll és fordul)
+//   Kilépés:      w = 0.0 -> 12.0 (x = 0)
+ship_x = 7.5 * (1.0 - u_approach);
+ship_w = 12.0 * u_depart;
 
-// --- "ELITE" ÜLDÖZŐKAMERA (közvetlenül a hátsó vezérsík mögött és kissé felette) ---
-// A four::frame(h1) bázisa 45°-nál (Aft, Y, Z)-ről (Y, Z, Forward)-ra vált,
-// ezért a kamera ezt követve végig azonos, 14°-kal felfelé emelt előrenéző szögből követ.
-s_fwd = ship_w * sin(pivot_angle) - ship_x * cos(pivot_angle) + 0.35;
-$vpd  = 1.65;
-$vpt  = (pivot_angle <= 45) ? [-s_fwd, 0, 0.08] : [0, 0.08, s_fwd];
-$vpr  = (pivot_angle <= 45) ? [76, 0, 90]       : [166, 0, 180];
+// --- EGYÜTT FORGÓ "ELITE" ÜLDÖZŐKAMERA A frame(H1) 3D BÁZISÁBAN ---
+// four::frame(H1) bázisa 45°-nál vált át (Aft, Y, Z)-ről (Y, Z, Forward)-ra:
+//   - pivot <= 45°: előre = [-1, 0, 0] (-X), fel = [0, -sin(roll), cos(roll)]
+//   - pivot >  45°: előre = [ 0, 0, 1] (+W = +Z_view), fel = [-sin(roll), cos(roll), 0]
+f3 = (pivot_angle <= 45) ? [-1, 0, 0] : [0, 0, 1];
+u3 = (pivot_angle <= 45)
+   ? [0, -sin(roll_angle), cos(roll_angle)]
+   : [-sin(roll_angle), cos(roll_angle), 0];
+r3 = v_cross(f3, u3);
+
+// Enyhén lefelé néző üldözőszög (10° távoli áttekintésben, 15° közeli fókuszban, 12° kilépéskor)
+pitch_down = 10 + 5 * zoom_in - 3 * zoom_out;
+f_cam = f3 * cos(pitch_down) - u3 * sin(pitch_down);
+u_cam = u3 * cos(pitch_down) + f3 * sin(pitch_down);
+r_cam = r3;
+
+// 4-szakaszos kamera-távolság: 9.5 -> 1.8 -> 1.8 -> 16.5
+$vpd = 9.5 - (9.5 - 1.8) * zoom_in + (16.5 - 1.8) * zoom_out;
+
+// Hajó koordinátája a V1 3D bázisában + sima célpont-előtolás (Titán -> akna -> Heaven)
+s_along     = ship_w * sin(pivot_angle) - ship_x * cos(pivot_angle);
+ship_pos_v1 = (pivot_angle <= 45) ? [-s_along, 0, 0] : [0, 0, s_along];
+s_lead      = 2.8 * (1.0 - zoom_in) + 0.25 * (zoom_in - zoom_out) - 6.5 * zoom_out;
+
+$vpt = ship_pos_v1 + f3 * s_lead + u3 * 0.08;
+$vpr = vpr_from_axes(r_cam, f_cam, u_cam);
 
 // --- PARAMÉTEREK A SZATURNUSZ-RENDSZERHEZ ---
 saturn_r     = 1.1;
@@ -163,7 +206,7 @@ module tri_gateway_neg_x() {
     cylinder(h = gate_len, r = tri_r, $fn = 3);
 }
 
-color([0.92, 0.78, 0.45, 0.22])
+color([0.92, 0.78, 0.45, 0.55])
 difference() {
     hypersphere(r = saturn_r);
     // Északi hatszögletű átjáró (Titan <-> Heaven)
@@ -201,7 +244,7 @@ module titan_4d() {
         hypersphere(r = 0.065);
 }
 
-translate([3.6, 1.4, 0.3, 0.0])
+translate([4.2, 1.8, 0.4, 0.0])
 titan_4d();
 
 // --- 4. HEAVEN (Csak a cél H2: x = 0 térben látható) ---
@@ -219,5 +262,5 @@ module heaven_4d() {
         hypersphere(r = 0.11);
 }
 
-translate([0.0, -1.6, 0.4, 3.8])
+translate([0.0, -2.0, 0.5, 4.4])
 heaven_4d();
