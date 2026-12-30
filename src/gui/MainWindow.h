@@ -520,6 +520,7 @@ private:
   std::shared_ptr<const Geometry> previewSliceG1;
   std::optional<Hyperplane4> previewSliceH2;
   std::shared_ptr<const Geometry> previewSliceG2;
+  four::MovieView movieView4D{four::MovieView::All};
   bool is4DModeActive{false};
   bool hyperplaneDockAutoShown{false};
   bool slice4FullRenderPending{false};

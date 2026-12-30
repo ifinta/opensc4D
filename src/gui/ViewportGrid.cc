@@ -10,6 +10,8 @@
 #include "gui/ViewportGrid.h"
 
 #include <QHBoxLayout>
+#include <QPainter>
+#include <QPixmap>
 #include <QVBoxLayout>
 #include <array>
 #include <cmath>
@@ -390,4 +392,57 @@ void ViewportGrid::forEach3DView(const std::function<void(QGLView *)>& fn)
 {
   if (view1_) fn(view1_);
   if (view2_) fn(view2_);
+}
+
+QImage ViewportGrid::grabMovieFrame(four::MovieView view)
+{
+  switch (view) {
+  case four::MovieView::V1:
+    if (view1_) {
+      view1_->repaint();
+      return view1_->grabFramebuffer();
+    }
+    return {};
+  case four::MovieView::V2:
+    if (view2_) {
+      view2_->repaint();
+      return view2_->grabFramebuffer();
+    }
+    return {};
+  case four::MovieView::V3:
+    if (is_parallel_ && v3Stack_) {
+      v3Stack_->repaint();
+      return v3Stack_->grab().toImage();
+    }
+    if (view3_) {
+      view3_->repaint();
+      return view3_->grabFramebuffer();
+    }
+    return {};
+  case four::MovieView::All:
+  default: {
+    if (view1_) view1_->repaint();
+    if (view2_) view2_->repaint();
+    if (!is_parallel_ && view3_) view3_->repaint();
+    this->repaint();
+
+    const QPixmap basePix = this->grab();
+    QImage composite = basePix.toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    composite.setDevicePixelRatio(basePix.devicePixelRatio());
+
+    QPainter painter(&composite);
+    auto drawGL = [&](QGLView *v) {
+      if (!v || !v->isVisible()) return;
+      QImage fb = v->grabFramebuffer();
+      if (fb.isNull()) return;
+      fb.setDevicePixelRatio(v->devicePixelRatioF());
+      painter.drawImage(v->mapTo(this, QPoint(0, 0)), fb);
+    };
+    drawGL(view1_);
+    drawGL(view2_);
+    if (!is_parallel_) drawGL(view3_);
+    painter.end();
+    return composite;
+  }
+  }
 }

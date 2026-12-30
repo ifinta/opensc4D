@@ -12,6 +12,7 @@
 #include "gui/QGLView.h"
 
 #include <QCheckBox>
+#include <QImage>
 #include <QLabel>
 #include <QSplitter>
 #include <QStackedWidget>
@@ -54,6 +55,9 @@ public:
   // status-bar summary string for the current (H1, H2, V3 cut) state.
   QString updateHyperplaneInfo(const Hyperplane4& h1, const Hyperplane4& h2,
                                const four::V3CutParams& v3 = {});
+
+  // Captures either a single viewport's framebuffer or a composite of all three panes + headers.
+  QImage grabMovieFrame(four::MovieView view);
 
   void forEachView(const std::function<void(QGLView *)>& fn);
   void forEach3DView(const std::function<void(QGLView *)>& fn);

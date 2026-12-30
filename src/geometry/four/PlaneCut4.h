@@ -16,9 +16,12 @@
 #include "geometry/four/linalg4.h"
 #include "geometry/linalg.h"
 
+class FileContext;
+
 namespace four {
 
 enum class CutSource { H1, H2 };
+enum class MovieView { All, V1, V2, V3 };
 
 struct V3CutParams {
   CutSource source{CutSource::H1};
@@ -50,6 +53,24 @@ struct V3CutParams {
     return flipView != autoFlip;
   }
 };
+
+struct Script4State {
+  EIGEN_MAKE_ALIGNED_OPERATOR_NEW
+  Hyperplane4 h1{Vector4d(0, 0, 0, 1), 0.0};
+  Hyperplane4 h2{Vector4d(1, 0, 0, 0), 0.0};
+  V3CutParams v3{};
+  MovieView movieView{MovieView::All};
+
+  bool h1Modified{false};
+  bool h2Modified{false};
+  bool v3Modified{false};
+  bool movieViewModified{false};
+};
+
+// Evaluates top-level 4D special variables ($h1_n, $h1_d, $h2_n, $h2_d, $v3_offset,
+// $v3_source, $v3_crossover, $v3_flip, $movie_view) from `context`, updating `state` in place
+// for any variable assigned a non-undef value.
+void updateFromFileContext(const std::shared_ptr<const FileContext>& context, Script4State& state);
 
 // Shared helper: transforms a 3D geometry by T and slices it at z = 0, returning a sanitized Polygon2d.
 // Boundary faces at z = 0 are handled via a small interior nudge (closed-interval rule).

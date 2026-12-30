@@ -124,11 +124,24 @@
 #include "python/python_public.h"
 #endif
 #ifdef ENABLE_4D
+#include "core/CSGNode.h"
 #include "geometry/Polygon2d.h"
 #include "geometry/four/Dim4Analyzer.h"
 #include "geometry/four/PlaneCut4.h"
 #include "geometry/four/SliceEvaluator.h"
 #include "geometry/four/linalg4.h"
+#include "glview/PolySetRenderer.h"
+#include "glview/preview/CSGTreeNormalizer.h"
+#include "glview/preview/ThrownTogetherRenderer.h"
+#include "io/imageutils.h"
+#if !defined(USE_POLYSET_FOR_CGAL) && defined(ENABLE_CGAL)
+#include "glview/cgal/CGALRenderer.h"
+#endif
+#ifdef ENABLE_OPENCSG
+#include <opencsg.h>
+
+#include "glview/preview/OpenCSGRenderer.h"
+#endif
 #endif
 
 namespace po = boost::program_options;
@@ -194,13 +207,292 @@ struct AnimateArgs {
 };
 
 #ifdef ENABLE_4D
-enum class View4Mode { None, H1, H2, Cut };
+enum class View4Mode { None, H1, H2, Cut, All };
 struct View4Args {
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
   View4Mode mode{View4Mode::None};
   Hyperplane4 h1{Vector4d(0, 0, 0, 1), 0.0};  // default w = 0
   Hyperplane4 h2{Vector4d(1, 0, 0, 0), 0.0};  // default x = 0
+  bool h1Locked{false};
+  bool h2Locked{false};
+  bool viewLocked{false};
 };
+
+namespace {
+
+std::string alignedAxisLabel4D(const Vector4d& v, double eps = 1e-6)
+{
+  static constexpr const char *kNames[4] = {"X", "Y", "Z", "W"};
+  for (int k = 0; k < 4; ++k) {
+    if (std::abs(std::abs(v[k]) - 1.0) <= eps && (v.squaredNorm() - v[k] * v[k]) <= eps * eps) {
+      return (v[k] < 0.0) ? (std::string("-") + kNames[k]) : std::string(kNames[k]);
+    }
+  }
+  return {};
+}
+
+std::array<std::string, 3> frameAxisLabels4D(const HyperFrame& f)
+{
+  std::array<std::string, 3> labels;
+  for (int c = 0; c < 3; ++c) {
+    labels[c] = alignedAxisLabel4D(f.E.col(c));
+    if (labels[c].empty()) return {"u", "v", "t"};
+  }
+  return labels;
+}
+
+std::array<std::string, 3> cutAxisLabels4D(const CutFrame& c, bool flipView)
+{
+  std::array<std::string, 3> labels{"", "", ""};
+  const Vector4d f0 = flipView ? Vector4d(-c.F.col(0)) : Vector4d(c.F.col(0));
+  labels[0] = alignedAxisLabel4D(f0);
+  labels[1] = alignedAxisLabel4D(c.F.col(1));
+  if (labels[0].empty() || labels[1].empty()) {
+    return {flipView ? "-u" : "u", "v", ""};
+  }
+  return labels;
+}
+
+#ifndef NULLGL
+bool render4DPaneBuffer(const std::function<std::shared_ptr<Renderer>()>& makeRenderer,
+                        const ViewOptions& options, Camera paneCam,
+                        const std::array<std::string, 3>& axisLabels, bool isCut2D,
+                        std::vector<uint8_t>& outTopDown)
+{
+  std::unique_ptr<OffscreenView> glview;
+  try {
+    glview = std::make_unique<OffscreenView>(paneCam.pixel_width, paneCam.pixel_height);
+  } catch (const OffscreenViewException& ex) {
+    LOG(message_group::Error, "Can't create OffscreenView for 4D PNG: %1$s.", ex.what());
+    return false;
+  }
+
+  auto renderer = makeRenderer();
+  glview->setRenderer(renderer);
+
+  if (isCut2D) {
+    paneCam.projection = Camera::ProjectionType::ORTHOGONAL;
+    paneCam.object_rot << 90.0, 0.0, 0.0;
+    paneCam.object_trans << 0.0, 0.0, 0.0;
+    paneCam.viewall = true;
+    paneCam.autocenter = true;
+  }
+
+  const BoundingBox bbox = renderer ? renderer->getBoundingBox() : BoundingBox{};
+  if (paneCam.viewall && !bbox.isEmpty()) {
+    paneCam.viewAll(bbox);
+  }
+
+  glview->setCamera(paneCam);
+#ifdef ENABLE_OPENCSG
+  OpenCSG::setContext(0);
+  OpenCSG::setOption(OpenCSG::OffscreenSetting, OpenCSG::FrameBufferObject);
+#endif
+  glview->setColorScheme(RenderSettings::inst()->colorscheme);
+  glview->setShowCrosshairs(options["crosshairs"]);
+  glview->setShowAxes(options["axes"]);
+  glview->setShowScaleProportional(options["scales"]);
+  glview->setShowEdges(options["edges"]);
+  glview->setAxisLabels(axisLabels);
+  glview->paintGL();
+
+  const auto pixels = glview->ctx->getFramebuffer();
+  const size_t w = glview->ctx->width();
+  const size_t h = glview->ctx->height();
+  outTopDown.resize(4u * w * h);
+  flip_image(pixels.data(), outTopDown.data(), 4u, w, h);
+  return true;
+}
+
+bool export_png_4d(Tree& tree, GeometryEvaluator& geomevaluator, four::Dim4Analyzer& analyzer,
+                   const four::Script4State& s4, four::MovieView movieView,
+                   const ViewOptions& options, const Camera& baseCamera, std::ostream& stream)
+{
+  const bool usePreview =
+    (options.renderer == RenderType::OPENCSG || options.renderer == RenderType::THROWNTOGETHER);
+  four::SliceEvaluator sliceEval(tree, geomevaluator, analyzer);
+  const auto root = tree.root();
+
+  const HyperFrame f1 = four::frame(s4.h1);
+  const HyperFrame f2 = four::frame(s4.h2);
+  const auto cut = four::cutFrame(s4.h1, s4.h2);
+
+  std::shared_ptr<const Geometry> cachedG1;
+  std::shared_ptr<const Geometry> cachedG2;
+
+  auto getGeomSlice = [&](four::CutSource src) -> std::shared_ptr<const Geometry> {
+    auto& slot = (src == four::CutSource::H1) ? cachedG1 : cachedG2;
+    if (!slot) {
+      const Hyperplane4& hp = (src == four::CutSource::H1) ? s4.h1 : s4.h2;
+      const HyperFrame& fr = (src == four::CutSource::H1) ? f1 : f2;
+      slot = sliceEval.evaluateGeometry(*root, hp, fr, /*allownef=*/true);
+    }
+    return slot;
+  };
+
+  auto makeGeomRenderer = [&](const std::shared_ptr<const Geometry>& geom)
+    -> std::shared_ptr<Renderer> {
+    if (!geom || geom->isEmpty()) return nullptr;
+#if defined(USE_POLYSET_FOR_CGAL) || !defined(ENABLE_CGAL)
+    return std::make_shared<PolySetRenderer>(geom);
+#else
+    if (RenderSettings::inst()->backend3D == RenderBackend3D::ManifoldBackend ||
+        std::dynamic_pointer_cast<const PolySet>(geom) ||
+        std::dynamic_pointer_cast<const Polygon2d>(geom)) {
+      return std::make_shared<PolySetRenderer>(geom);
+    }
+    return std::make_shared<CGALRenderer>(geom);
+#endif
+  };
+
+  auto makeSliceRenderer = [&](four::CutSource src) -> std::shared_ptr<Renderer> {
+    if (!usePreview) {
+      return makeGeomRenderer(getGeomSlice(src));
+    }
+    const Hyperplane4& hp = (src == four::CutSource::H1) ? s4.h1 : s4.h2;
+    const HyperFrame& fr = (src == four::CutSource::H1) ? f1 : f2;
+    auto csg = sliceEval.evaluateCSG(*root, hp, fr);
+
+    const size_t limit = 2ul * RenderSettings::inst()->openCSGTermLimit;
+    CSGTreeNormalizer normalizer(limit);
+    std::shared_ptr<CSGProducts> rootProd, hiProd, bgProd;
+    if (csg) {
+      if (auto norm = normalizer.normalize(csg)) {
+        rootProd = std::make_shared<CSGProducts>();
+        rootProd->import(norm);
+      }
+    }
+    const auto& hi = sliceEval.getHighlightNodes();
+    if (!hi.empty()) {
+      hiProd = std::make_shared<CSGProducts>();
+      for (const auto& t : hi) {
+        if (auto n = normalizer.normalize(t)) hiProd->import(n);
+      }
+    }
+    const auto& bg = sliceEval.getBackgroundNodes();
+    if (!bg.empty()) {
+      bgProd = std::make_shared<CSGProducts>();
+      for (const auto& t : bg) {
+        if (auto n = normalizer.normalize(t)) bgProd->import(n);
+      }
+    }
+#ifdef ENABLE_OPENCSG
+    if (options.previewer == Previewer::OPENCSG &&
+        (!rootProd || rootProd->size() <= RenderSettings::inst()->openCSGTermLimit)) {
+      return std::make_shared<OpenCSGRenderer>(rootProd, hiProd, bgProd);
+    }
+#endif
+    return std::make_shared<ThrownTogetherRenderer>(rootProd, hiProd, bgProd);
+  };
+
+  auto makeCutRenderer = [&]() -> std::shared_ptr<Renderer> {
+    if (!cut.has_value()) return nullptr;
+    const four::CutSource eff = s4.v3.effectiveSource();
+    auto activeGeom = getGeomSlice(eff);
+    const HyperFrame& activeFrame = (eff == four::CutSource::H1) ? f1 : f2;
+    auto poly = four::cutSlice(activeGeom, activeFrame, *cut, s4.v3);
+    if (!poly || poly->isEmpty()) return nullptr;
+    return std::make_shared<PolySetRenderer>(poly);
+  };
+
+  const int W = std::max(1, static_cast<int>(baseCamera.pixel_width));
+  const int H = std::max(1, static_cast<int>(baseCamera.pixel_height));
+
+  if (movieView != four::MovieView::All) {
+    Camera paneCam = baseCamera;
+    paneCam.pixel_width = W;
+    paneCam.pixel_height = H;
+    std::vector<uint8_t> buf;
+    bool ok = false;
+    if (movieView == four::MovieView::V1) {
+      ok = render4DPaneBuffer([&]() { return makeSliceRenderer(four::CutSource::H1); }, options,
+                              paneCam, frameAxisLabels4D(f1), false, buf);
+    } else if (movieView == four::MovieView::V2) {
+      ok = render4DPaneBuffer([&]() { return makeSliceRenderer(four::CutSource::H2); }, options,
+                              paneCam, frameAxisLabels4D(f2), false, buf);
+    } else {
+      const auto cutLabels = cut.has_value()
+                               ? cutAxisLabels4D(*cut, s4.v3.effectiveFlipView())
+                               : std::array<std::string, 3>{"", "", ""};
+      ok = render4DPaneBuffer(makeCutRenderer, options, paneCam, cutLabels, true, buf);
+    }
+    return ok && write_png(stream, buf.data(), W, H);
+  }
+
+  // Composite 3-viewport layout: V1 (top-left), V2 (top-right), V3 (bottom full width).
+  constexpr int kDiv = 2;
+  const int topH = std::max(1, (H - kDiv) * 6 / 10);
+  const int botH = std::max(1, H - kDiv - topH);
+  const int w1 = std::max(1, (W - kDiv) / 2);
+  const int w2 = std::max(1, W - kDiv - w1);
+
+  std::vector<uint8_t> composite(4u * static_cast<size_t>(W) * static_cast<size_t>(H), 255);
+  for (size_t i = 0; i < static_cast<size_t>(W) * static_cast<size_t>(H); ++i) {
+    composite[4u * i + 0] = 48;
+    composite[4u * i + 1] = 48;
+    composite[4u * i + 2] = 48;
+    composite[4u * i + 3] = 255;
+  }
+
+  auto blit = [&](const std::vector<uint8_t>& src, int sw, int sh, int dx, int dy) {
+    for (int y = 0; y < sh; ++y) {
+      if (dy + y >= H) break;
+      const int copyW = std::min(sw, W - dx);
+      if (copyW <= 0) continue;
+      std::copy_n(src.data() + 4u * static_cast<size_t>(y) * static_cast<size_t>(sw),
+                  4u * static_cast<size_t>(copyW),
+                  composite.data() + 4u * (static_cast<size_t>(dy + y) * static_cast<size_t>(W) +
+                                           static_cast<size_t>(dx)));
+    }
+  };
+
+  {
+    Camera cam1 = baseCamera;
+    cam1.pixel_width = w1;
+    cam1.pixel_height = topH;
+    std::vector<uint8_t> buf1;
+    if (!render4DPaneBuffer([&]() { return makeSliceRenderer(four::CutSource::H1); }, options, cam1,
+                            frameAxisLabels4D(f1), false, buf1)) {
+      return false;
+    }
+    blit(buf1, w1, topH, 0, 0);
+  }
+  {
+    Camera cam2 = baseCamera;
+    cam2.pixel_width = w2;
+    cam2.pixel_height = topH;
+    std::vector<uint8_t> buf2;
+    if (!render4DPaneBuffer([&]() { return makeSliceRenderer(four::CutSource::H2); }, options, cam2,
+                            frameAxisLabels4D(f2), false, buf2)) {
+      return false;
+    }
+    blit(buf2, w2, topH, w1 + kDiv, 0);
+  }
+  {
+    Camera cam3 = baseCamera;
+    cam3.pixel_width = W;
+    cam3.pixel_height = botH;
+    const auto cutLabels = cut.has_value()
+                             ? cutAxisLabels4D(*cut, s4.v3.effectiveFlipView())
+                             : std::array<std::string, 3>{"", "", ""};
+    std::vector<uint8_t> buf3;
+    if (!render4DPaneBuffer(makeCutRenderer, options, cam3, cutLabels, true, buf3)) {
+      return false;
+    }
+    blit(buf3, W, botH, 0, topH + kDiv);
+  }
+
+  return write_png(stream, composite.data(), W, H);
+}
+#else
+bool export_png_4d(Tree&, GeometryEvaluator&, four::Dim4Analyzer&, const four::Script4State&,
+                   four::MovieView, const ViewOptions&, const Camera&, std::ostream&)
+{
+  return false;
+}
+#endif  // NULLGL
+
+}  // namespace
 #endif
 
 struct CommandLine {
@@ -488,6 +780,36 @@ int do_export(const CommandLine& cmd, const RenderVariables& render_variables, F
     camera.updateView(file_context, true);
   }
 
+#ifdef ENABLE_4D
+  four::Script4State s4;
+  s4.h1 = cmd.view4.h1;
+  s4.h2 = cmd.view4.h2;
+  if (cmd.view4.viewLocked) {
+    switch (cmd.view4.mode) {
+    case View4Mode::H1: s4.movieView = four::MovieView::V1; break;
+    case View4Mode::H2: s4.movieView = four::MovieView::V2; break;
+    case View4Mode::Cut: s4.movieView = four::MovieView::V3; break;
+    case View4Mode::All:
+    case View4Mode::None: s4.movieView = four::MovieView::All; break;
+    }
+  }
+  if (Feature::Experimental4D.is_enabled() && file_context) {
+    four::updateFromFileContext(file_context, s4);
+  }
+  // Explicit CLI flags override script special variables (matching Camera::locked precedence).
+  if (cmd.view4.h1Locked) s4.h1 = cmd.view4.h1;
+  if (cmd.view4.h2Locked) s4.h2 = cmd.view4.h2;
+  if (cmd.view4.viewLocked) {
+    switch (cmd.view4.mode) {
+    case View4Mode::H1: s4.movieView = four::MovieView::V1; break;
+    case View4Mode::H2: s4.movieView = four::MovieView::V2; break;
+    case View4Mode::Cut: s4.movieView = four::MovieView::V3; break;
+    case View4Mode::All:
+    case View4Mode::None: s4.movieView = four::MovieView::All; break;
+    }
+  }
+#endif
+
   // restore CWD after module instantiation finished
   change_current_path(cmd.original_path);
 
@@ -531,7 +853,7 @@ int do_export(const CommandLine& cmd, const RenderVariables& render_variables, F
       if (analyzer.is4D(*root_node)) {
         GeometryEvaluator geomevaluator(tree);
         four::SliceEvaluator sliceEval(tree, geomevaluator, analyzer);
-        const Hyperplane4& hp = (cmd.view4.mode == View4Mode::H1) ? cmd.view4.h1 : cmd.view4.h2;
+        const Hyperplane4& hp = (cmd.view4.mode == View4Mode::H1) ? s4.h1 : s4.h2;
         root_raw_term = sliceEval.evaluateCSG(*root_node, hp);
       } else {
         CSGTreeEvaluator csgRenderer(tree);
@@ -558,6 +880,29 @@ int do_export(const CommandLine& cmd, const RenderVariables& render_variables, F
     GeometryEvaluator geomevaluator(tree);
     std::unique_ptr<OffscreenView> glview;
     std::shared_ptr<const Geometry> root_geom;
+#ifdef ENABLE_4D
+    if (export_format == FileFormat::PNG && Feature::Experimental4D.is_enabled()) {
+      four::Dim4Analyzer analyzer4d;
+      analyzer4d.analyze(*tree.root());
+      const bool is4d = analyzer4d.is4D(*tree.root());
+      if (is4d || cmd.view4.mode != View4Mode::None) {
+        if (!is4d && analyzer4d.hasLower(*tree.root()) && cmd.view4.mode != View4Mode::None) {
+          LOG(message_group::Error, "Current top level object is not a 4D object.");
+          return 1;
+        }
+        bool success = false;
+        const bool wrote = with_output(
+          cmd.is_stdout, filename_str,
+          [&](std::ostream& stream) {
+            success =
+              export_png_4d(tree, geomevaluator, analyzer4d, s4, s4.movieView, cmd.viewOptions,
+                            camera, stream);
+          },
+          std::ios::out | std::ios::binary);
+        return (success && wrote) ? 0 : 1;
+      }
+    }
+#endif
     if ((export_format == FileFormat::ECHO || export_format == FileFormat::PNG) &&
         (cmd.viewOptions.renderer == RenderType::OPENCSG ||
          cmd.viewOptions.renderer == RenderType::THROWNTOGETHER)) {
@@ -571,7 +916,22 @@ int do_export(const CommandLine& cmd, const RenderVariables& render_variables, F
 
       constexpr bool allownef = true;
 #ifdef ENABLE_4D
-      if (cmd.view4.mode != View4Mode::None) {
+      View4Mode effectiveMode = cmd.view4.mode;
+      if (effectiveMode == View4Mode::None && Feature::Experimental4D.is_enabled() &&
+          (s4.h1Modified || s4.h2Modified || s4.v3Modified)) {
+        if (fileformat::is2D(export_format) && (s4.v3Modified || s4.movieView == four::MovieView::V3)) {
+          effectiveMode = View4Mode::Cut;
+        } else if (s4.movieView == four::MovieView::V2 || (!s4.h1Modified && s4.h2Modified)) {
+          effectiveMode = View4Mode::H2;
+        } else {
+          effectiveMode = View4Mode::H1;
+        }
+      }
+      if (effectiveMode == View4Mode::All) {
+        LOG(message_group::Error, "--view4 all is only supported for PNG export.");
+        return 1;
+      }
+      if (effectiveMode != View4Mode::None) {
         four::Dim4Analyzer analyzer;
         analyzer.analyze(*tree.root());
         if (analyzer.hasLower(*tree.root()) && !analyzer.is4D(*tree.root())) {
@@ -579,19 +939,21 @@ int do_export(const CommandLine& cmd, const RenderVariables& render_variables, F
           return 1;
         }
         four::SliceEvaluator sliceEval(tree, geomevaluator, analyzer);
-        if (cmd.view4.mode == View4Mode::H1) {
-          root_geom = sliceEval.evaluateGeometry(*tree.root(), cmd.view4.h1, allownef);
-        } else if (cmd.view4.mode == View4Mode::H2) {
-          root_geom = sliceEval.evaluateGeometry(*tree.root(), cmd.view4.h2, allownef);
+        if (effectiveMode == View4Mode::H1) {
+          root_geom = sliceEval.evaluateGeometry(*tree.root(), s4.h1, allownef);
+        } else if (effectiveMode == View4Mode::H2) {
+          root_geom = sliceEval.evaluateGeometry(*tree.root(), s4.h2, allownef);
         } else {
-          const auto cut = four::cutFrame(cmd.view4.h1, cmd.view4.h2);
+          const auto cut = four::cutFrame(s4.h1, s4.h2);
           if (!cut) {
             LOG(message_group::Error, "H1 and H2 are parallel (H1 || H2); cannot compute 2D cut.");
             return 1;
           }
-          const auto f1 = four::frame(cmd.view4.h1);
-          auto slice1 = sliceEval.evaluateGeometry(*tree.root(), cmd.view4.h1, f1, /*allownef=*/true);
-          root_geom = four::cutSlice(slice1, f1, *cut);
+          const four::CutSource effSrc = s4.v3.effectiveSource();
+          const Hyperplane4& activeHp = (effSrc == four::CutSource::H1) ? s4.h1 : s4.h2;
+          const auto activeFrame = four::frame(activeHp);
+          auto slice = sliceEval.evaluateGeometry(*tree.root(), activeHp, activeFrame, /*allownef=*/true);
+          root_geom = four::cutSlice(slice, activeFrame, *cut, s4.v3);
           if (!root_geom) root_geom = std::make_shared<Polygon2d>();
         }
       } else {
@@ -602,7 +964,7 @@ int do_export(const CommandLine& cmd, const RenderVariables& render_variables, F
 #endif
       if (!root_geom) {
 #ifdef ENABLE_4D
-        if (cmd.view4.mode == View4Mode::Cut) {
+        if (effectiveMode == View4Mode::Cut) {
           root_geom = std::make_shared<Polygon2d>();
         } else {
           root_geom = std::make_shared<PolySet>(3);
@@ -1332,6 +1694,7 @@ int openscad_main(int argc, char **argv)
         return 1;
       }
       view4.h1 = *hp;
+      view4.h1Locked = true;
       g_commandline_h1 = *hp;
     }
     if (vm.count("h2")) {
@@ -1344,22 +1707,28 @@ int openscad_main(int argc, char **argv)
         return 1;
       }
       view4.h2 = *hp;
+      view4.h2Locked = true;
       g_commandline_h2 = *hp;
     }
     if (vm.count("view4")) {
       std::string v = vm["view4"].as<std::string>();
       boost::algorithm::to_lower(v);
-      if (v == "h1") view4.mode = View4Mode::H1;
-      else if (v == "h2") view4.mode = View4Mode::H2;
-      else if (v == "cut") view4.mode = View4Mode::Cut;
+      if (v == "h1" || v == "v1") view4.mode = View4Mode::H1;
+      else if (v == "h2" || v == "v2") view4.mode = View4Mode::H2;
+      else if (v == "cut" || v == "v3") view4.mode = View4Mode::Cut;
+      else if (v == "all") view4.mode = View4Mode::All;
       else {
-        LOG(message_group::Error, "Invalid --view4 value '%1$s': expected h1, h2, or cut.", v);
+        LOG(message_group::Error,
+            "Invalid --view4 value '%1$s': expected h1, h2, cut, v1, v2, v3, or all.", v);
         return 1;
       }
+      view4.viewLocked = true;
     } else if (vm.count("h1")) {
       view4.mode = View4Mode::H1;
+      view4.viewLocked = true;
     } else if (vm.count("h2")) {
       view4.mode = View4Mode::H2;
+      view4.viewLocked = true;
     }
   }
 #endif

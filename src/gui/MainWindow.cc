@@ -1097,6 +1097,27 @@ void MainWindow::instantiateRoot()
     if (file_context) {
       this->qglview->cam.updateView(file_context, false);
       viewportControlWidget->cameraChanged();
+#ifdef ENABLE_4D
+      if (this->viewportGrid) this->viewportGrid->syncV2FromV1IfLocked();
+      if (Feature::Experimental4D.is_enabled() && this->hyperplaneDock) {
+        four::Script4State s4;
+        s4.h1 = this->hyperplaneDock->h1();
+        s4.h2 = this->hyperplaneDock->h2();
+        s4.v3 = this->hyperplaneDock->v3CutParams();
+        s4.movieView = four::MovieView::All;
+        four::updateFromFileContext(file_context, s4);
+        this->movieView4D = s4.movieView;
+        if (s4.h1Modified || s4.h2Modified) {
+          this->hyperplaneDock->setHyperplanes(s4.h1, s4.h2, /*emitSignal=*/false);
+        }
+        if (s4.v3Modified) {
+          this->hyperplaneDock->setV3CutParams(s4.v3, /*emitSignal=*/false);
+        }
+        if (s4.h1Modified || s4.h2Modified || s4.v3Modified) {
+          update4DStatus(this->hyperplaneDock->h1(), this->hyperplaneDock->h2());
+        }
+      }
+#endif
     }
 
     if (this->absoluteRootNode) {
@@ -2021,7 +2042,13 @@ void MainWindow::csgRender()
 
   if (animateWidget->dumpPictures()) {
     const int steps = animateWidget->nextFrame();
+#ifdef ENABLE_4D
+    const QImage img = (this->is4DModeActive && this->viewportGrid)
+                         ? this->viewportGrid->grabMovieFrame(this->movieView4D)
+                         : this->qglview->grabFrame();
+#else
     const QImage img = this->qglview->grabFrame();
+#endif
     const QString filename = exportPath("png", QString("frame%1").arg(steps, 5, 10, QChar('0')));
     QImageWriter writer(filename, "PNG");
     if (!writer.write(img)) {
