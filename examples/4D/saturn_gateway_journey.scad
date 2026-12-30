@@ -45,6 +45,8 @@ $v3_crossover = false;
 
 // Az űrhajó elfordulása az XW síkban (0° = Titan tér -> 90° = Heaven tér)
 pivot_angle = 90 * u2;
+// Enyhe axiális dőlés/szintezés a hatszögletű akna előtt + 60°-os indexelő forgás a középpontban
+roll_angle  = -35 * (1.0 - smooth_quintic($t / 0.22)) + 60 * u2;
 
 // Az űrhajó pozíciója a 4D térben:
 // 1. szakasz: x = 4.5 -> 0.0 (w = 0)
@@ -53,11 +55,16 @@ pivot_angle = 90 * u2;
 ship_x = 4.5 * (1.0 - u1);
 ship_w = 4.8 * u3;
 
-// Teljesen statikus kamera mindhárom nézethez (nem függ $t-től)
-// Befogja Szaturnuszt, az 5 gyűrűt, Titánt (V1), Heavent (V2) és a teljes 4.5 -> 0 -> 4.8 pályát
-$vpt = [0.6, 0.0, 0.9];
-$vpr = [64, 0, 42];
-$vpd = 19.5;
+// Rögzített középpontú és szögű kamera — csak a $vpd távolság közelít simán:
+//   t: 0.00 -> 0.12 : távoli áttekintés ($vpd = 12.5)
+//   t: 0.12 -> 0.35 : ráközelítés fékezés közben (12.5 -> 4.2)
+//   t: 0.35 -> 0.65 : közeli fókusz a 4D befordulás alatt ($vpd = 4.2)
+//   t: 0.65 -> 0.80 : visszatávolodás a kigyorsításhoz (4.2 -> 12.5)
+zoom_in  = smooth_quintic(($t - 0.12) / (t1_end - 0.12));
+zoom_out = smooth_quintic(($t - t2_end) / (0.80 - t2_end));
+$vpt = [0, 0, 0];
+$vpr = [68, 0, 115];
+$vpd = 12.5 - (12.5 - 4.2) * (zoom_in - zoom_out);
 
 // --- PARAMÉTEREK A SZATURNUSZ-RENDSZERHEZ ---
 saturn_r     = 1.1;
@@ -71,14 +78,63 @@ ring_step    = 0.32;
 stud_r       = 0.085;
 stud_spacing = 0.30;
 
-// --- 1. ŰRHAJÓ / SZONDA (4D test, amely a 3D terek között manőverezik) ---
+// --- 1. ŰRHAJÓ / SZONDA (Szárnyas 4D test, amely a 3D terek között manőverezik) ---
 module traveler_ship() {
     translate([ship_x, 0, 0, ship_w])
-    rotate(-pivot_angle, plane = "xw") {
-        color([0.95, 0.95, 1.0])
-        w_extrude(0.18, center = true)
+    rotate(-pivot_angle, plane = "xw")
+    rotate(roll_angle, plane = "yz") {
+        // Törzs (orral a -X / +W irányba)
+        color([0.92, 0.94, 0.98])
+        w_extrude(0.16, center = true)
         rotate([0, 90, 0])
-        cylinder(h = 0.42, r1 = 0.02, r2 = 0.14, center = true, $fn = 12);
+        cylinder(h = 0.42, r1 = 0.02, r2 = 0.12, center = true, $fn = 12);
+
+        // Felső pilótafülke (tájolási jelzés a törzs tetején)
+        color([0.18, 0.72, 0.95])
+        translate([-0.06, 0, 0.065, 0])
+        scale([1.8, 0.7, 0.65, 0.7])
+        hypersphere(r = 0.065);
+
+        // Hátrafelé nyilazott delta oldalszárnyak (Y fesztáv ±0.34, elfér a hex_r aknában)
+        color([0.74, 0.80, 0.90])
+        w_extrude(0.08, center = true) {
+            linear_extrude(height = 0.032, center = true)
+            polygon(points = [
+                [-0.08,  0.05],
+                [ 0.18,  0.34],
+                [ 0.23,  0.34],
+                [ 0.19,  0.06],
+                [ 0.19, -0.06],
+                [ 0.23, -0.34],
+                [ 0.18, -0.34],
+                [-0.08, -0.05]
+            ]);
+
+            // Felfelé hajló szárnyvég-wingletek
+            for (s = [-1, 1])
+                translate([0.20, s * 0.34, 0.045])
+                cube([0.075, 0.024, 0.09], center = true);
+
+            // Aszimmetrikus felső függőleges vezérsík (+Z) a dőlés egyértelmű láthatóságáért
+            translate([0.14, 0, 0.125])
+            rotate([90, 0, 0])
+            linear_extrude(height = 0.028, center = true)
+            polygon(points = [[-0.08, -0.05], [0.06, -0.05], [0.08, 0.105], [0.01, 0.105]]);
+        }
+
+        // Bal (piros) és jobb (zöld) szárnyvég-helyzetjelző fények + felső borostyán jelzőfény
+        color([1.0, 0.18, 0.15])
+        translate([0.205, -0.345, 0.09, 0])
+        hypersphere(r = 0.038);
+
+        color([0.12, 0.95, 0.35])
+        translate([0.205, 0.345, 0.09, 0])
+        hypersphere(r = 0.038);
+
+        color([1.0, 0.92, 0.25])
+        translate([0.185, 0, 0.23, 0])
+        hypersphere(r = 0.032);
+
         // Hajtómű fénye (csak gyorsításkor/fékezéskor világít erősebben)
         thrust = ($t < t1_end) ? sin(180 * ($t / t1_end)) : (($t > t2_end) ? sin(180 * (($t - t2_end) / (1 - t2_end))) : 0.15);
         color([0.2 + 0.8 * thrust, 0.6, 1.0])
@@ -102,7 +158,7 @@ module tri_gateway_neg_x() {
     cylinder(h = gate_len, r = tri_r, $fn = 3);
 }
 
-color([0.92, 0.78, 0.45])
+color([0.92, 0.78, 0.45, 0.22])
 difference() {
     hypersphere(r = saturn_r);
     // Északi hatszögletű átjáró (Titan <-> Heaven)
