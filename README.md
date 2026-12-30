@@ -132,7 +132,7 @@ The `$t`-driven 4D animation and multi-viewport movie export pipeline is live on
 
 | | |
 | :---: | :---: |
-| ![3-Viewport Overview](examples/4D/movies/saturn_4d_journey.gif)<br>*Shows a winged probe entering Saturn's hexagonal gateway from Titan's space (`w = 0`), decelerating to zero velocity at the `H₁ ∩ H₂` intersection plane, pivoting into the 4th dimension, and accelerating into Heaven's space (`x = 0`).* | ![Elite-Style Chase Camera](examples/4D/movies/saturn_chase_elite.gif)<br>*Single-viewport (`$movie_view = "v1"`) pilot perspective riding behind the vessel through the translucent gas giant.* |
+| ![3-Viewport Overview](examples/4D/movies/saturn_4d_journey_mini.gif)<br>*Shows a winged probe entering Saturn's hexagonal gateway from Titan's space (`w = 0`), decelerating to zero velocity at the `H₁ ∩ H₂` intersection plane, pivoting into the 4th dimension, and accelerating into Heaven's space (`x = 0`).* | ![Elite-Style Chase Camera](examples/4D/movies/saturn_chase_elite_mini.gif)<br>*Single-viewport (`$movie_view = "v1"`) pilot perspective riding behind the vessel through the translucent gas giant.* |
 
 ---
 
