@@ -7,7 +7,10 @@
 //
 // Single-viewport ("v1") pilot/chase-camera companion to saturn_gateway_journey.scad:
 //   - H1 rotates continuously with the ship's 4D XW orientation:
-//       $h1_n = [sin(pivot_angle), 0, 0, cos(pivot_angle)], $h1_d = 0.0
+//       $h1_n = [-sin(pivot_angle), 0, 0, cos(pivot_angle)], $h1_d = 0.0
+//   - Kinematic continuity: entering along -e_x in H1 and rotating monotonically by
+//     +90° in XW naturally aligns the ship's forward vector along -e_w in H2 with
+//     zero angular-momentum reversal (and zero handedness flip at pivot = 45°).
 //   - The camera tracks the ship's exact 3D position inside four::frame(H1) and
 //     co-rotates with its forward vector AND axial roll across the 4D transition.
 //   - 4-stage C2 smooth_quintic zoom & flight schedule:
@@ -15,9 +18,9 @@
 //                                  translucent Saturn, and the ship at x = 7.5.
 //       Stage 2 (t: 0.15 -> 0.40): Smooth zoom-in ($vpd: 9.5 -> 1.8) entering the hex
 //                                  shaft and braking to v = 0 at H1 ∩ H2 (origin).
-//       Stage 3 (t: 0.40 -> 0.65): Close-up hold ($vpd = 1.8) during the 90° XW pivot
+//       Stage 3 (t: 0.40 -> 0.65): Close-up hold ($vpd = 1.8) during the +90° XW pivot
 //                                  and 180° axial roll inside translucent Saturn.
-//       Stage 4 (t: 0.65 -> 1.00): Accelerate out along +W (0 -> 12.0) while zooming out
+//       Stage 4 (t: 0.65 -> 1.00): Accelerate out along -W (0 -> -12.0) while zooming out
 //                                  ($vpd: 1.8 -> 16.5), framing the rings and Heaven.
 //
 // Render movie via CLI + ffmpeg (8 s at 25 fps):
@@ -44,7 +47,7 @@ function vpr_from_axes(r_cam, f_cam, u_cam) =
     let(
         b = asin(max(-1, min(1, r_cam[2]))),
         cb = cos(b),
-        a = (abs(cb) > 1e-6) ? atan2(-f_cam[2], u_cam[2]) : atan2(u_cam[1], u_cam[0]),
+        a = (abs(cb) > 1e-6) ? atan2(-f_cam[2], u_cam[2]) : atan2(u_cam[1], f_cam[1]),
         g = (abs(cb) > 1e-6) ? atan2(-r_cam[1], r_cam[0]) : 0
     )
     [90 - a, -b, -g];
@@ -64,13 +67,15 @@ zoom_in  = smooth_quintic(($t - t_zoom_in_start) / (t1_end - t_zoom_in_start));
 zoom_out = smooth_quintic(($t - t2_end) / (1.00 - t2_end));
 
 // --- 4D ÚTVONAL ÉS KÖVETŐ H1 HIPERSÍK ---
-pivot_angle = 90 * u_pivot;   // 0° (Titan tér) -> 90° (Heaven tér)
+pivot_angle = 90 * u_pivot;   // 0° (Titan tér, -X) -> +90° (Heaven tér, -W)
 roll_angle  = 180 * u_pivot;  // Sima 180°-os axiális hengeredés a hatszögletű aknában
 
-// H1 követi a hajó aktív 3D terét:
-//   t <= 0.40: [0, 0, 0, 1] (w = 0, Titan világa)
-//   t >= 0.65: [1, 0, 0, 0] (x = 0, Heaven világa)
-$h1_n = [sin(pivot_angle), 0, 0, cos(pivot_angle)];
+// H1 követi a hajó aktív 3D terét (-e_x -> -e_w folytonos +90° XW fordulattal):
+//   t <= 0.40: [ 0, 0, 0, 1] (w = 0, Titan világa)
+//   t >= 0.65: [-1, 0, 0, 0] (x = 0, Heaven világa)
+h1_nx = -sin(pivot_angle);
+h1_nw = cos(pivot_angle);
+$h1_n = [h1_nx, 0, 0, h1_nw];
 $h1_d = 0.0;
 
 // H2 rögzítve a Heaven világán (x = 0)
@@ -81,18 +86,19 @@ $v3_offset    = 0.0;
 $v3_crossover = false;
 
 // Az űrhajó pozíciója a 4D térben:
-//   Megközelítés: x = 7.5 -> 0.0 (w = 0)
-//   Forduló:      x = 0.0, w = 0.0 (áll és fordul)
-//   Kilépés:      w = 0.0 -> 12.0 (x = 0)
+//   Megközelítés: x = 7.5 -> 0.0 (w = 0, haladás -X irányba)
+//   Forduló:      x = 0.0, w = 0.0 (áll és +90°-kal fordul XW-ben: -e_x -> -e_w)
+//   Kilépés:      w = 0.0 -> -12.0 (x = 0, haladás -W irányba impulzusváltás nélkül)
 ship_x = 7.5 * (1.0 - u_approach);
-ship_w = 12.0 * u_depart;
+ship_w = -12.0 * u_depart;
 
 // --- EGYÜTT FORGÓ "ELITE" ÜLDÖZŐKAMERA A frame(H1) 3D BÁZISÁBAN ---
-// four::frame(H1) bázisa 45°-nál vált át (Aft, Y, Z)-ről (Y, Z, Forward)-ra:
-//   - pivot <= 45°: előre = [-1, 0, 0] (-X), fel = [0, -sin(roll), cos(roll)]
-//   - pivot >  45°: előre = [ 0, 0, 1] (+W = +Z_view), fel = [-sin(roll), cos(roll), 0]
-f3 = (pivot_angle <= 45) ? [-1, 0, 0] : [0, 0, 1];
-u3 = (pivot_angle <= 45)
+// four::frame(H1) bázisa 45°-nál páros ciklikus permutációval (det = +1) vált át:
+//   - |n_w| >= |n_x| (pivot <= 45°): E1 = [u_aft, e_y, e_z], előre = [-1, 0, 0]
+//   - |n_w| <  |n_x| (pivot >  45°): E1 = [e_y, e_z, u_aft], előre = [ 0, 0, -1]
+drop_w = (abs(h1_nw) >= abs(h1_nx));
+f3 = drop_w ? [-1, 0, 0] : [0, 0, -1];
+u3 = drop_w
    ? [0, -sin(roll_angle), cos(roll_angle)]
    : [-sin(roll_angle), cos(roll_angle), 0];
 r3 = v_cross(f3, u3);
@@ -107,8 +113,8 @@ r_cam = r3;
 $vpd = 9.5 - (9.5 - 1.8) * zoom_in + (16.5 - 1.8) * zoom_out;
 
 // Hajó koordinátája a V1 3D bázisában + sima célpont-előtolás (Titán -> akna -> Heaven)
-s_along     = ship_w * sin(pivot_angle) - ship_x * cos(pivot_angle);
-ship_pos_v1 = (pivot_angle <= 45) ? [-s_along, 0, 0] : [0, 0, s_along];
+s_aft       = ship_x * cos(pivot_angle) + ship_w * sin(pivot_angle);
+ship_pos_v1 = drop_w ? [s_aft, 0, 0] : [0, 0, s_aft];
 s_lead      = 2.8 * (1.0 - zoom_in) + 0.25 * (zoom_in - zoom_out) - 6.5 * zoom_out;
 
 $vpt = ship_pos_v1 + f3 * s_lead + u3 * 0.08;
@@ -129,9 +135,9 @@ stud_spacing = 0.30;
 // --- 1. ŰRHAJÓ / SZONDA (Szárnyas 4D test, amely a 3D terek között manőverezik) ---
 module traveler_ship() {
     translate([ship_x, 0, 0, ship_w])
-    rotate(-pivot_angle, plane = "xw")
+    rotate(pivot_angle, plane = "xw")
     rotate(roll_angle, plane = "yz") {
-        // Törzs (orral a -X / +W irányba)
+        // Törzs (orral a -X / -W irányba)
         color([0.92, 0.94, 0.98])
         w_extrude(0.16, center = true)
         rotate([0, 90, 0])
@@ -209,9 +215,9 @@ module tri_gateway_neg_x() {
 color([0.92, 0.78, 0.45, 0.55])
 difference() {
     hypersphere(r = saturn_r);
-    // Északi hatszögletű átjáró (Titan <-> Heaven)
+    // Északi hatszögletű átjáró (Titan +X <-> Heaven -W)
     hex_gateway_pos_x();
-    rotate(90, plane = "xw")
+    rotate(-90, plane = "xw")
     hex_gateway_pos_x();
     // Déli háromszögletű átjáró (Hell felé)
     tri_gateway_neg_x();
@@ -262,5 +268,5 @@ module heaven_4d() {
         hypersphere(r = 0.11);
 }
 
-translate([0.0, -2.0, 0.5, 4.4])
+translate([0.0, -2.0, 0.5, -4.4])
 heaven_4d();

@@ -17,14 +17,17 @@
 //   H1 (Our World): w = 0.00 (X, Y, Z) -> n = (0, 0, 0, 1), d = 0
 //                   Saturn + rings + Titan + North Hex & South Tri gateways
 //   H2 (Heaven):    x = 0.00 (Y, Z, W) -> n = (1, 0, 0, 0), d = 0
-//                   Saturn + rings + Heaven (North Hex gateway continues along +W)
+//                   Saturn + rings + Heaven (North Hex gateway continues along -W)
 //   H3 (Hell):      x = w    (tilted 45° in XW) -> n = (-0.70710678, 0, 0, 0.70710678), d = 0
 //                   Saturn + rings + Hell (South Tri gateway continues along -X/-W diagonal)
 //
 // Navigation Principle:
 //   An approaching ship immediately distinguishes the two polar gateways inside
 //   Saturn's shared YZ intersection zone:
-//     - North Hexagonal Gateway ($fn = 6, +X -> +W) leads to Heaven (H2: x = 0).
+//     - North Hexagonal Gateway ($fn = 6, +X -> -W) leads to Heaven (H2: x = 0).
+//       Kinematic continuity: entering along -e_x in H1 and rotating monotonically
+//       by +90° in XW naturally aligns the ship's forward/thrust vector along -e_w
+//       in H2 with zero angular-momentum reversal.
 //     - South Triangular Gateway ($fn = 3, -X -> -X/-W 45° XW) leads to Hell (H3: x = w).
 //   To an external 3D observer locked inside H1, the ship simply appears to
 //   vanish into the gas giant.
@@ -65,7 +68,8 @@ module tri_gateway_neg_x() {
 
 // Központi 4D Szaturnusz a két jól megkülönböztethető poláris átjáró-üreggel:
 //   - North Hexagonal Gateway (Heaven): H1 (w=0) térből +X mentén x=0-ig,
-//     majd H2 (x=0) térből +W mentén w=0-ig.
+//     majd H2 (x=0) térből -W mentén w=0-ig (folytonos +90° XW fordulat: -e_x -> -e_w,
+//     impulzusmomentum-irányváltás nélkül).
 //   - South Triangular Gateway (Hell): H1 (w=0) térből -X mentén x=0-ig,
 //     majd H3 (x=w, 45° XW) térből a (-X,-W) átló mentén a H1 ∩ H3 (YZ) síkig.
 // Navigációs elv: a közeledő űrhajó azonnal megkülönbözteti a hatszögletű
@@ -78,8 +82,8 @@ difference() {
   // North Gateway 1 (H1: w = 0 térben a +X tengely mentén x = 0-ig)
   hex_gateway_x();
 
-  // North Gateway 2 (H2: x = 0 térben a +W tengely mentén w = 0-ig)
-  rotate(90, plane = "xw")
+  // North Gateway 2 (H2: x = 0 térben a -W tengely mentén w = 0-ig)
+  rotate(-90, plane = "xw")
     hex_gateway_x();
 
   // South Gateway 1 (H1: w = 0 térben a -X tengely mentén x = 0-ig)
@@ -113,8 +117,8 @@ module portal_bulkhead_pos_x(label, r, fn_sides, plate_col, text_col, txt_size =
   }
 }
 
-module portal_bulkhead_neg_x(label, r, fn_sides, plate_col, text_col, txt_size = 0.062, txt_z = -0.05) {
-  w_extrude(south_slab, center = true) {
+module portal_bulkhead_neg_x(label, r, fn_sides, plate_col, text_col, txt_size = 0.062, txt_z = -0.05, slab = south_slab) {
+  w_extrude(slab, center = true) {
     color(plate_col)
       translate([-bulkhead_pos, 0, 0])
         rotate([0, -90, 0])
@@ -139,11 +143,12 @@ portal_bulkhead_neg_x("-> HELL", south_r + 0.02, 3,
                       [0.38, 0.06, 0.03], [1.0, 0.65, 0.12],
                       txt_size = 0.065, txt_z = -0.05);
 
-// H2 (x = 0): Északi hatszögletű akna (+W) -> TITAN (vissza a világunkba)
+// H2 (x = 0): Északi hatszögletű akna (-W) -> TITAN (vissza a világunkba;
+// w ≈ -0.23-nál -W felé néz, így -W felől 0 irányába nézve tükrözésmentes)
 rotate(90, plane = "xw")
-  portal_bulkhead_pos_x("-> TITAN", hex_r + 0.02, 6,
+  portal_bulkhead_neg_x("-> TITAN", hex_r + 0.02, 6,
                         [0.28, 0.18, 0.09], [0.98, 0.94, 0.82],
-                        txt_size = 0.095, txt_z = 0);
+                        txt_size = 0.095, txt_z = 0, slab = hex_slab);
 
 // H3 (x = w, 45° XW): Déli háromszögletű akna (-X/-W) -> TITAN (vissza a világunkba)
 rotate(45, plane = "xw")
@@ -198,7 +203,7 @@ module titan_4d() {
 translate([3.6, 1.4, 0.3, 0.0])
   titan_4d();
 
-// --- 3. HEAVEN (Csak a V2: x = 0 térben látható, mert w = 3.8 != 0) ---
+// --- 3. HEAVEN (Csak a V2: x = 0 térben látható, mert w = -4.4 != 0) ---
 module heaven_4d() {
   r_heaven = 0.58; // Kicsit nagyobb, mint a Titán
   // Metános, mély kékes-türkizes árnyalat
@@ -223,7 +228,7 @@ module heaven_4d() {
     }
 }
 
-translate([0.0, -1.6, 0.4, 3.8])
+translate([0.0, -2.0, 0.5, -4.4])
   heaven_4d();
 
 // --- 4. HELL (Csak a H3: x = w, 45° XW hipersíkban látható!) ---

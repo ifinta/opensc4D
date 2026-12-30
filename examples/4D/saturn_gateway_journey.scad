@@ -9,8 +9,12 @@
 //                            smoothly decelerate to v = 0 at H1 ∩ H2 (origin).
 // Phase 2 (t: 0.35 -> 0.65): Zero-translation 90° pivot in the XW plane (smooth S-curve
 //                            angular velocity) aligning with Heaven's exit shaft.
-// Phase 3 (t: 0.65 -> 1.00): Smoothly accelerate out along +W into Heaven's 3D space
+// Phase 3 (t: 0.65 -> 1.00): Smoothly accelerate out along -W into Heaven's 3D space
 //                            (H2: x=0), revealing the Heaven planet.
+//
+// Kinematic continuity: entering along -e_x in H1 and rotating monotonically by
+// +90° in the XW plane naturally aligns the ship's forward vector along -e_w in H2
+// without any angular-momentum reversal.
 // =============================================================================
 
 $fn = 22;
@@ -40,20 +44,22 @@ $h1_d = 0.0;
 $h2_n = [1, 0, 0, 0];
 $h2_d = 0.0;
 
+$v3_source    = "h1";
 $v3_offset    = 0.0;
 $v3_crossover = false;
+$v3_flip      = false;
 
-// Az űrhajó elfordulása az XW síkban (0° = Titan tér -> 90° = Heaven tér)
+// Az űrhajó elfordulása az XW síkban (0° = Titan tér -> +90° = Heaven tér, -e_x -> -e_w)
 pivot_angle = 90 * u2;
 // Enyhe axiális dőlés/szintezés a hatszögletű akna előtt + 60°-os indexelő forgás a középpontban
 roll_angle  = -35 * (1.0 - smooth_quintic($t / 0.22)) + 60 * u2;
 
 // Az űrhajó pozíciója a 4D térben:
-// 1. szakasz: x = 4.5 -> 0.0 (w = 0)
-// 2. szakasz: x = 0.0, w = 0.0 (áll és fordul)
-// 3. szakasz: w = 0.0 -> 4.8 (x = 0)
+// 1. szakasz: x = 4.5 -> 0.0 (w = 0, haladás -X irányba)
+// 2. szakasz: x = 0.0, w = 0.0 (áll és +90°-kal fordul XW-ben: -e_x -> -e_w)
+// 3. szakasz: w = 0.0 -> -4.8 (x = 0, haladás -W irányba impulzusváltás nélkül)
 ship_x = 4.5 * (1.0 - u1);
-ship_w = 4.8 * u3;
+ship_w = -4.8 * u3;
 
 // Rögzített középpontú és szögű kamera — csak a $vpd távolság közelít simán:
 //   t: 0.00 -> 0.12 : távoli áttekintés ($vpd = 25.0 — Titán V1-ben és Heaven V2-ben is jól látszik)
@@ -83,9 +89,9 @@ stud_spacing = 0.30;
 // --- 1. ŰRHAJÓ / SZONDA (Szárnyas 4D test, amely a 3D terek között manőverezik) ---
 module traveler_ship() {
     translate([ship_x, 0, 0, ship_w])
-    rotate(-pivot_angle, plane = "xw")
+    rotate(pivot_angle, plane = "xw")
     rotate(roll_angle, plane = "yz") {
-        // Törzs (orral a -X / +W irányba)
+        // Törzs (orral a -X / -W irányba)
         color([0.92, 0.94, 0.98])
         w_extrude(0.16, center = true)
         rotate([0, 90, 0])
@@ -163,9 +169,9 @@ module tri_gateway_neg_x() {
 color([0.92, 0.78, 0.45, 0.22])
 difference() {
     hypersphere(r = saturn_r);
-    // Északi hatszögletű átjáró (Titan <-> Heaven)
+    // Északi hatszögletű átjáró (Titan +X <-> Heaven -W)
     hex_gateway_pos_x();
-    rotate(90, plane = "xw")
+    rotate(-90, plane = "xw")
     hex_gateway_pos_x();
     // Déli háromszögletű átjáró (Hell felé)
     tri_gateway_neg_x();
@@ -216,5 +222,5 @@ module heaven_4d() {
         hypersphere(r = 0.11);
 }
 
-translate([0.0, -1.6, 0.4, 3.8])
+translate([0.0, -2.0, 0.5, -4.4])
 heaven_4d();
