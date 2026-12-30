@@ -13,7 +13,7 @@
 
 Monge taught engineers to understand complex 3D forms not by guessing at a single flat shadow, but by pairing exact, orthogonal views that share a common geometric reference. **opensc4D** brings that exact discipline to four dimensions `(x, y, z, w)`:
 
-- **Two exact 3D hyperplane slices ($H_1$ and $H_2$):** Rather than collapsing the fourth dimension into a confusing wireframe, opensc4D cuts the 4D scene with two arbitrary oriented 3D hyperplanes ($H_1: \mathbf{n}_1 \cdot \mathbf{x} = d_1$ and $H_2: \mathbf{n}_2 \cdot \mathbf{x} = d_2$). Each slice is a full, solid 3D world evaluated by OpenSCAD's proven **Manifold** (F6) and **OpenCSG** (F5) engines—complete with proper CSG booleans, lighting, shading, and solid cross-sections.
+- **Two exact 3D hyperplane slices ($H_1$ and $H_2$):** Rather than collapsing the fourth dimension into a confusing wireframe, opensc4D cuts the 4D scene with two arbitrarily oriented 3D hyperplanes ($H_1: \mathbf{n}_1 \cdot \mathbf{x} = d_1$ and $H_2: \mathbf{n}_2 \cdot \mathbf{x} = d_2$). Each slice is a full, solid 3D world evaluated by OpenSCAD's proven **Manifold** (F6) and **OpenCSG** (F5) engines—complete with proper CSG booleans, lighting, shading, and solid cross-sections.
 - **One exact 2D planar intersection ($P = H_1 \cap H_2$):** Just as Monge's views meet along a fold line, a third orthographic viewport renders the exact 2D plane where both hyperplanes intersect. Computed directly from the 3D slice by cutting along the trace of $H_2$ inside $H_1$, it ties both 3D worlds together—and guarantees mathematical consistency between them.
 - **An *Exact Slice-First* architecture:** Every transformation is pushed straight down to the leaves in 4D space before slicing into 3D. CSG operations (`union`, `difference`, `intersection`) then execute reliably in 3D with OpenSCAD's existing kernels. No fragile 4D OpenGL pipeline, no lossy wireframes—just crisp, watertight solid geometry.
 
@@ -29,7 +29,7 @@ rotate(30, plane="xw")
   cube([2, 2, 2, 2], center=true);
 ```
 
-For the full architectural specification and mathematical conventions, see [opensc4D_architecture_plan.md](doc-4d/4d/opensc4D_architecture_plan.md). Licensing (**GPLv2+** with the CGAL linking exception preserved in [COPYING](COPYING)) and provenance details are documented in [NOTICE.md](NOTICE.md).
+For the full architectural specification and mathematical conventions, see [opensc4D_architecture_plan.md](doc-4d/4d/opensc4D_architecture_plan.md), and for upcoming research notes and roadmap items, see [TODO-4D.md](TODO-4D.md). Licensing (**GPLv2+** with the CGAL linking exception preserved in [COPYING](COPYING)) and provenance details are documented in [NOTICE.md](NOTICE.md).
 
 ### Gallery
 
@@ -69,17 +69,19 @@ opensc4D builds natively with CMake and Qt6—no Docker required.
 
 ```bash
 git submodule update --init --recursive
-./scripts/uni-get-dependencies.sh qt6
+sudo ./scripts/uni-get-dependencies.sh qt6
 ```
 
-*(Run the dependency script with `sudo` or root privileges so your package manager can install the required Qt6 and build libraries.)*
+*(Install the required Qt6 and build libraries using `sudo` or root privileges.)*
 
 ### 2. Configure & Build Natively
 
 ```bash
 cmake -B build-4d -DCMAKE_BUILD_TYPE=Release -DEXPERIMENTAL=1 -DENABLE_4D=ON -DUSE_QT6=ON
-cmake --build build-4d -j$(nproc)
+cmake --build build-4d -j3
 ```
+
+*(Using `-j3` keeps peak memory comfortable during heavy CGAL/Manifold template builds; adjust `-j` to match your available RAM and CPU cores.)*
 
 ### 3. Launch the 4D GUI
 
@@ -88,6 +90,43 @@ On Wayland desktops, pass `QT_QPA_PLATFORM=xcb` for GLEW compatibility:
 ```bash
 QT_QPA_PLATFORM=xcb ./build-4d/openscad --enable=4d examples/4D/saturn_4d_rings.scad
 ```
+
+### 4. Syncing Upstream OpenSCAD Changes
+
+Because **opensc4D** keeps all 4D math, geometry, and GUI extensions isolated in parallel modules (`src/geometry/four/`, `src/core/Node4.*`) behind `#ifdef ENABLE_4D` guards, pulling updates from the official OpenSCAD repository is straightforward and safe when tested on a temporary branch first:
+
+1. **Fetch Upstream Updates into `master`:**
+   ```bash
+   git remote add upstream https://github.com/openscad/openscad.git 2>/dev/null || true
+   git fetch upstream
+   git checkout master
+   git merge --ff-only upstream/master
+   git push origin master
+   ```
+
+2. **Test the Merge on a Temporary Branch (`test-upstream-merge`):**
+   ```bash
+   git checkout opensc4d
+   git checkout -b test-upstream-merge
+   git merge upstream/master
+   git submodule update --init --recursive
+   ```
+
+3. **If the Merge is Clean (No Conflicts):**
+   Rebuild and run the 4D test suite to verify compatibility, then fast-forward `opensc4d` and delete the temporary branch:
+   ```bash
+   cmake --build build-4d --target OpenSCADUnitTests OpenSCADExe -j3
+   QT_QPA_PLATFORM=offscreen ./build-4d/OpenSCADUnitTests "[4d]"
+   git checkout opensc4d
+   git merge test-upstream-merge
+   git branch -d test-upstream-merge
+   git push origin opensc4d
+   ```
+
+4. **If Merge Conflicts Occur (`CONFLICT`):**
+   - Inspect conflicting files with `git status`. Almost all conflicts will be limited to `#ifdef ENABLE_4D` hook sites (e.g., `CMakeLists.txt`, `src/gui/MainWindow.cc`, `src/openscad.cc`).
+   - Keep both the upstream improvement and the `#ifdef ENABLE_4D` block, stage the resolved files (`git add <file>`), complete the merge (`git commit`), and verify the build before merging into `opensc4d`.
+   - If an upstream refactor is too invasive to resolve immediately, abort cleanly with `git merge --abort`, switch back (`git checkout opensc4d`), and remove the test branch (`git branch -D test-upstream-merge`).
 
 ---
 
@@ -101,14 +140,15 @@ Scripts can drive hyperplane orientations, intersection-plane offsets, and movie
 | `$h2_n`, `$h2_d` | `vec4`, number | Override `H₂` hyperplane normal (auto-normalized) and signed offset. |
 | `$v3_offset` | number | Shift the `V3` cutting plane along its normal inside the active 3D slice. |
 | `$v3_source` | `"h1"` \| `"h2"` | Select which 3D hyperplane slice `V3` cuts. |
-| `$v3_crossover` | bool | Enable Monge-unfolded portal cross-over across `0` (`H₁` ↔ `H₂`). |
+| `$v3_crossover` | bool | Enable angular-momentum-continuous `90°` hinge cross-over across `0` (`H₁` ↔ `H₂`). |
+| `$v3_entry_branch` | `+1` \| `-1` \| `"+m"` \| `"-m"` | Select the `H₁` approach branch (`±m₁`) when `$v3_crossover` is enabled; automatically derives the momentum-continuous `H₂` exit branch (`±m₂`). |
 | `$v3_flip` | bool | Mirror `V3`'s horizontal axis to inspect from the opposite side. |
 | `$movie_view` | `"all"` \| `"v1"` \| `"v2"` \| `"v3"` | Choose composite 3-viewport capture (`"all"`, default) or a single viewport for animation dumps. |
 
 ### Included Animation Examples
 
-- **`examples/4D/saturn_gateway_journey.scad`** — 3-viewport overview (`$movie_view = "all"`) of a winged spacecraft executing a smooth `smooth_quintic` 3-phase flight from Titan (`H₁: w = 0`) through translucent Saturn's North Hexagonal Gateway into Heaven (`H₂: x = 0`), with a smooth `$vpd` zoom-in during braking and the 90° `XW` pivot.
-- **`examples/4D/saturn_chase_cam.scad`** — Single-viewport *Elite*-style dorsal chase camera (`$movie_view = "v1"`) whose `H₁` hyperplane rotates dynamically with the ship's 4D `XW` orientation so you ride directly behind the ship into the hexagonal shaft and out into Heaven.
+- **[examples/4D/saturn_gateway_journey.scad](examples/4D/saturn_gateway_journey.scad)** — 3-viewport overview (`$movie_view = "all"`) of a winged spacecraft executing a smooth `smooth_quintic` 3-phase flight from Titan (`H₁: w = 0`, approaching along `-X`) through translucent Saturn's North Hexagonal Gateway, pivoting monotonically by `+90°` in `XW` (`-e_x → -e_w`), and exiting along **`-W`** into Heaven (`H₂: x = 0`, `w = -4.4`), with a smooth `$vpd` zoom-in during braking and the pivot while `V3` remains anchored on the true static intersection plane `P = H₁ ∩ H₂`.
+- **[examples/4D/saturn_chase_cam.scad](examples/4D/saturn_chase_cam.scad)** — Single-viewport *Elite*-style dorsal chase camera (`$movie_view = "v1"`) whose `H₁` hyperplane co-rotates dynamically with the ship's monotonic `+90°` `XW` orientation so you ride directly behind the ship into the hexagonal shaft and out along **`-W`** toward Heaven.
 
 ### Rendering MP4 Movies (CLI + `ffmpeg`)
 
@@ -126,20 +166,24 @@ ffmpeg -framerate 25 -i chase%05d.png -c:v libx264 -pix_fmt yuv420p saturn_chase
 
 *(Pass `--view4 cut` to export only the 2D `V3` cross-section sequence.)*
 
-### Current Milestone & Kinematic Findings (Work in Progress)
+### Sample Movie Captures & 4D Kinematic Continuity
 
-The `$t`-driven 4D animation and multi-viewport movie export pipeline is live on `opensc4d`. Two initial render captures are included directly in the repository so anyone can inspect the current behavior:
+The `$t`-driven 4D animation and multi-viewport movie export pipeline is live on `opensc4d`. In the Saturn gateway models, entering from `+X` (traveling along `-e_x` in `H₁: w = 0`), braking smoothly (`smooth_quintic`) to `v = 0` at `H₁ ∩ H₂`, and executing a single monotonic `+90°` `XW` pivot naturally rotates the ship's forward vector directly into **`-W` (`-e_w`)** in `H₂: x = 0` with zero angular-momentum reversal or camera/handedness flip. Heaven's hexagonal exit shaft and planet (`w = -4.4`) sit on **`-W`** to match that exact continuous trajectory.
+
+The same kinematic rule is built into `V3`'s interactive portal cross-over (**`Cross into other world at 0`** in the **4D Hyperplanes** dock): choose one **`Entry branch (H₁)`** (`+m` or `-m`), and the **`H₂` exit branch** is derived automatically via `s₂ = -s₁ · sign((n₂ · E₁m₁)(n₁ · E₂m₂))`.
+
+Two rendered captures are included directly in the repository (with full MP4 companions linked below):
 
 | | |
 | :---: | :---: |
-| ![3-Viewport Overview](examples/4D/movies/saturn_4d_journey_mini.gif)<br>*Shows a winged probe entering Saturn's hexagonal gateway from Titan's space (`w = 0`), decelerating to zero velocity at the `H₁ ∩ H₂` intersection plane, pivoting into the 4th dimension, and accelerating into Heaven's space (`x = 0`).* | ![Elite-Style Chase Camera](examples/4D/movies/saturn_chase_elite_mini.gif)<br>*Single-viewport (`$movie_view = "v1"`) pilot perspective riding behind the vessel through the translucent gas giant.* |
+| ![3-Viewport Overview](examples/4D/movies/saturn_4d_journey_mini.gif)<br>*Shows a winged probe entering Saturn's hexagonal gateway from Titan's space (`w = 0`, along `-X`), decelerating to zero velocity at the `H₁ ∩ H₂` intersection plane, pivoting `+90°` in `XW`, and accelerating out along `-W` into Heaven's space (`x = 0`). Full video: [saturn_4d_journey.mp4](examples/4D/movies/saturn_4d_journey.mp4).* | ![Elite-Style Chase Camera](examples/4D/movies/saturn_chase_elite_mini.gif)<br>*Single-viewport (`$movie_view = "v1"`) pilot perspective riding behind the vessel through the translucent gas giant and out toward Heaven along `-W`. Full video: [saturn_chase_elite.mp4](examples/4D/movies/saturn_chase_elite.mp4).* |
 
 ---
 
 ## Known Limitations & Architectural Trade-offs
 
 - **3D Ray-Tracing / Portal Trade-off:** `opensc4D` intentionally reuses OpenSCAD's standard 3D renderer (`OpenCSG` / `Manifold`) on individual 3D hyperplane slices rather than implementing a full 4D ray-tracer. This keeps the codebase clean, fast, and aligned with upstream OpenSCAD, at the cost of one visual limitation: light rays stay inside the currently viewed 3D slice. Looking straight through a hollow cavity that reaches the `H₁ ∩ H₂` intersection plane reveals the *opposite side of the same 3D slice* (for example, seeing Titan through a through-tunnel in `H₁`) instead of rendering light rays crossing into the adjacent 3D hyperplane (such as seeing *Heaven* or *Hell*).
-  - In `examples/4D/saturn_4d_rings.scad`, each polar gateway shaft is therefore sealed just before the intersection plane with a thin, labeled portal bulkhead (`"-> HEAVEN"`, `"-> HELL"`, `"-> TITAN"`) facing outward up the shaft.
+  - In [examples/4D/saturn_4d_rings.scad](examples/4D/saturn_4d_rings.scad), each polar gateway shaft is therefore sealed just before the intersection plane with a thin, labeled portal bulkhead (`"-> HEAVEN"`, `"-> HELL"`, `"-> TITAN"`) facing outward up the shaft.
 
 > [!TIP]
 > **Intuitive 3D→4D analogies:** Intersecting 3D hyperplanes and V3's interactive intersection-plane offset give concrete geometric form to classic cultural intuitions of hidden spatial portals: the parting of the Red Sea before Moses' people (a local 4D/hyperplane separation opening a passage), *"Open Sesame"* (a hidden spatial threshold opening into a concealed volume), and secret-world portals like *The Chronicles of Narnia* (the wardrobe threshold) or *Harry Potter* (stepping straight through a seemingly solid station pillar onto Platform 9¾).

@@ -166,7 +166,7 @@ module tri_gateway_neg_x() {
     cylinder(h = gate_len, r = tri_r, $fn = 3);
 }
 
-color([0.92, 0.78, 0.45, 0.22])
+color([0.92, 0.78, 0.45, 0.55])
 difference() {
     hypersphere(r = saturn_r);
     // Északi hatszögletű átjáró (Titan +X <-> Heaven -W)
