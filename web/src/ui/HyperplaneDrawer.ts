@@ -33,6 +33,37 @@ interface EditorRefs {
 
 const SLIDER_HALF = 1000;
 const V3_STEPS = 2000;
+const MICRO_STEP = 0.01;
+const SHIFT_MICRO_STEP = 0.001;
+
+function wrapSliderWithSteppers(
+  slider: HTMLInputElement,
+  onStep: (delta: number) => void
+): HTMLElement {
+  const row = document.createElement("div");
+  row.className = "slider-step-row";
+
+  const minusBtn = document.createElement("button");
+  minusBtn.type = "button";
+  minusBtn.className = "small-btn step-btn";
+  minusBtn.textContent = "−";
+  minusBtn.title = "Decrease by 0.01 (Shift: 0.001)";
+  minusBtn.addEventListener("click", (e) => {
+    onStep(-(e.shiftKey ? SHIFT_MICRO_STEP : MICRO_STEP));
+  });
+
+  const plusBtn = document.createElement("button");
+  plusBtn.type = "button";
+  plusBtn.className = "small-btn step-btn";
+  plusBtn.textContent = "+";
+  plusBtn.title = "Increase by 0.01 (Shift: 0.001)";
+  plusBtn.addEventListener("click", (e) => {
+    onStep(e.shiftKey ? SHIFT_MICRO_STEP : MICRO_STEP);
+  });
+
+  row.append(minusBtn, slider, plusBtn);
+  return row;
+}
 
 export class HyperplaneDrawer {
   private root: HTMLElement;
@@ -153,7 +184,14 @@ export class HyperplaneDrawer {
     dSlider.min = String(-SLIDER_HALF);
     dSlider.max = String(SLIDER_HALF);
     dSlider.value = "0";
-    group.appendChild(dSlider);
+    group.appendChild(
+      wrapSliderWithSteppers(dSlider, (delta) => {
+        const cur = Number(dSpin.value) || 0;
+        const next = Math.round((cur + delta) * 1000) / 1000;
+        dSpin.value = next.toFixed(3);
+        this.onEditorChanged(which);
+      })
+    );
 
     const eqRow = document.createElement("div");
     eqRow.className = "row";
@@ -351,7 +389,14 @@ export class HyperplaneDrawer {
     this.v3OffsetSlider.min = "0";
     this.v3OffsetSlider.max = String(V3_STEPS);
     this.v3OffsetSlider.value = String(V3_STEPS / 2);
-    group.appendChild(this.v3OffsetSlider);
+    group.appendChild(
+      wrapSliderWithSteppers(this.v3OffsetSlider, (delta) => {
+        const cur = Number(this.v3OffsetSpin.value) || 0;
+        const next = Math.round((cur + delta) * 1000) / 1000;
+        this.v3OffsetSpin.value = next.toFixed(3);
+        this.onV3Changed();
+      })
+    );
 
     const limRow = document.createElement("div");
     limRow.className = "row";

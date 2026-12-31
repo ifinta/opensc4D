@@ -512,6 +512,31 @@ button.active {
   font-size: 11px;
 }
 
+.step-btn {
+  width: 22px;
+  height: 20px;
+  padding: 0;
+  line-height: 1;
+  font-weight: 700;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.slider-step-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.slider-step-row input[type="range"] {
+  flex: 1;
+  min-width: 0;
+}
+
+#inp-wait {
+  width: 62px;
+}
+
 input[type="range"] {
   accent-color: var(--accent);
 }

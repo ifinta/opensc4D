@@ -90,10 +90,13 @@ app.innerHTML = `
             <input id="chk-loop" type="checkbox" checked /> Loop
           </label>
           <span class="mono" style="width:74px">$t = <span id="t-readout">0.000</span></span>
+          <button id="btn-t-prev" class="small-btn step-btn" title="Step back 1 frame">−</button>
           <input id="t-slider" type="range" min="0" max="1000" value="0" />
-          <label style="display:inline-flex;align-items:center;gap:4px">
-            FPS <input id="inp-fps" type="number" min="1" max="60" value="20" />
+          <button id="btn-t-next" class="small-btn step-btn" title="Step forward 1 frame">+</button>
+          <label style="display:inline-flex;align-items:center;gap:4px" title="Pause between sequential frames (auto-filled to first frame time + 30% until manually edited)">
+            Wait (s) <input id="inp-wait" type="number" min="0" max="60" step="0.05" placeholder="auto" />
           </label>
+          <button id="btn-wait-auto" class="small-btn" title="Reset Wait (s) to auto-detect">Auto</button>
           <label style="display:inline-flex;align-items:center;gap:4px">
             Steps <input id="inp-steps" type="number" min="2" max="1000" value="120" />
           </label>
@@ -124,7 +127,10 @@ const btnPlay = document.getElementById("btn-play") as HTMLButtonElement;
 const chkLoop = document.getElementById("chk-loop") as HTMLInputElement;
 const tSlider = document.getElementById("t-slider") as HTMLInputElement;
 const tReadout = document.getElementById("t-readout") as HTMLElement;
-const inpFps = document.getElementById("inp-fps") as HTMLInputElement;
+const btnTPrev = document.getElementById("btn-t-prev") as HTMLButtonElement;
+const btnTNext = document.getElementById("btn-t-next") as HTMLButtonElement;
+const inpWait = document.getElementById("inp-wait") as HTMLInputElement;
+const btnWaitAuto = document.getElementById("btn-wait-auto") as HTMLButtonElement;
 const inpSteps = document.getElementById("inp-steps") as HTMLInputElement;
 const editorPane = document.getElementById("editor-pane") as HTMLElement;
 const drawerPane = document.getElementById("drawer-pane") as HTMLElement;
@@ -140,7 +146,12 @@ codeEditor.value = BUILTIN_SAMPLES[0].source;
 let currentT = 0;
 let autoFitNext = true;
 let playing = false;
-let playTimer: number | null = null;
+let playRunToken = 0;
+let playWaitTimer: number | null = null;
+let playWaitResolve: (() => void) | null = null;
+let userOverriddenWait = false;
+let autoWaitPopulated = false;
+let activeWaitSec = 0;
 let syncingCam = false;
 let lastMovieView: MovieView = "all";
 let v1Labels: [string, string, string] = ["X", "Y", "Z"];
@@ -303,33 +314,110 @@ function setTime(t: number, compileNow = true): void {
   }
 }
 
+function resetAutoWait(): void {
+  userOverriddenWait = false;
+  autoWaitPopulated = false;
+  activeWaitSec = 0;
+  inpWait.value = "";
+}
+
+function getEffectiveSteps(): number {
+  return Math.max(2, Math.min(1000, Number(inpSteps.value) || 120));
+}
+
 function stopPlayback(): void {
   playing = false;
+  playRunToken += 1;
   btnPlay.textContent = "Play";
-  if (playTimer !== null) {
-    window.clearInterval(playTimer);
-    playTimer = null;
+  if (playWaitTimer !== null) {
+    window.clearTimeout(playWaitTimer);
+    playWaitTimer = null;
+  }
+  if (playWaitResolve) {
+    const r = playWaitResolve;
+    playWaitResolve = null;
+    r();
   }
 }
 
+function sleepCancellable(ms: number): Promise<void> {
+  if (ms <= 0 || !playing) return Promise.resolve();
+  return new Promise((resolve) => {
+    playWaitResolve = resolve;
+    playWaitTimer = window.setTimeout(() => {
+      playWaitTimer = null;
+      playWaitResolve = null;
+      resolve();
+    }, ms);
+  });
+}
+
 function startPlayback(): void {
-  const fps = Math.max(1, Math.min(60, Number(inpFps.value) || 20));
-  const steps = Math.max(2, Math.min(1000, Number(inpSteps.value) || 120));
+  if (!client.isReady) return;
+  const token = ++playRunToken;
   playing = true;
   btnPlay.textContent = "Pause";
-  playTimer = window.setInterval(() => {
-    let next = currentT + 1 / (steps - 1);
-    if (next > 1 + 1e-9) {
-      if (chkLoop.checked) {
-        next = 0;
-      } else {
-        setTime(1, true);
+
+  if (inpWait.value.trim() !== "") {
+    const parsed = Number(inpWait.value);
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      activeWaitSec = parsed;
+    }
+  }
+
+  void (async () => {
+    while (playing && token === playRunToken) {
+      const t0 = performance.now();
+      let res: EvalResult;
+      try {
+        res = await client.compileFrameAsync(codeEditor.value, currentT, true);
+      } catch (err) {
+        if (!playing || token !== playRunToken) return;
+        appendLogs([{ group: "ERROR", text: err instanceof Error ? err.message : String(err) }]);
         stopPlayback();
         return;
       }
+      if (!playing || token !== playRunToken) return;
+
+      // Guarantee synchronous GPU & 2D render before measuring elapsed frame time.
+      view1.renderNow();
+      view2.renderNow();
+      view3.update(res.state.v3, false);
+      updateViewportHeaders(res);
+
+      const elapsedSec = (performance.now() - t0) / 1000;
+      if (!userOverriddenWait && !autoWaitPopulated) {
+        const suggested = Math.round(elapsedSec * 1.3 * 100) / 100;
+        activeWaitSec = suggested;
+        inpWait.value = suggested.toFixed(2);
+        autoWaitPopulated = true;
+      }
+
+      const waitMs = Math.max(0, Math.round(activeWaitSec * 1000));
+      await sleepCancellable(waitMs);
+      if (!playing || token !== playRunToken) return;
+
+      const steps = getEffectiveSteps();
+      let next = currentT + 1 / (steps - 1);
+      if (next > 1 + 1e-9) {
+        if (chkLoop.checked) {
+          next = 0;
+        } else {
+          setTime(1, false);
+          try {
+            await client.compileFrameAsync(codeEditor.value, 1, true);
+            view1.renderNow();
+            view2.renderNow();
+          } catch {
+            // ignore final frame error on stop
+          }
+          stopPlayback();
+          return;
+        }
+      }
+      setTime(Math.min(1, next), false);
     }
-    setTime(Math.min(1, next), true);
-  }, Math.round(1000 / fps));
+  })();
 }
 
 // --- Event wiring ---
@@ -337,6 +425,7 @@ sampleSelect.addEventListener("change", () => {
   const sample = BUILTIN_SAMPLES.find((s) => s.id === sampleSelect.value);
   if (!sample) return;
   stopPlayback();
+  resetAutoWait();
   activeFilename.textContent = sample.filename;
   codeEditor.value = sample.source;
   autoFitNext = true;
@@ -388,6 +477,36 @@ btnPlay.addEventListener("click", () => {
 
 tSlider.addEventListener("input", () => {
   setTime(Number(tSlider.value) / 1000, true);
+});
+
+btnTPrev.addEventListener("click", () => {
+  stopPlayback();
+  const step = 1 / (getEffectiveSteps() - 1);
+  setTime(Math.max(0, currentT - step), true);
+});
+
+btnTNext.addEventListener("click", () => {
+  stopPlayback();
+  const step = 1 / (getEffectiveSteps() - 1);
+  setTime(Math.min(1, currentT + step), true);
+});
+
+inpWait.addEventListener("input", () => {
+  const raw = inpWait.value.trim();
+  if (raw === "") {
+    userOverriddenWait = false;
+    activeWaitSec = 0;
+    return;
+  }
+  const parsed = Number(raw);
+  if (Number.isFinite(parsed) && parsed >= 0) {
+    userOverriddenWait = true;
+    activeWaitSec = parsed;
+  }
+});
+
+btnWaitAuto.addEventListener("click", () => {
+  resetAutoWait();
 });
 
 window.addEventListener("keydown", (e) => {

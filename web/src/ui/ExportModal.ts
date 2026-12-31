@@ -107,7 +107,7 @@ export class ExportModal {
           <div id="exp-progress-text" class="modal-note mono">Idle</div>
         </div>
         <div class="modal-footer">
-          <button id="exp-cancel" disabled>Cancel</button>
+          <button id="exp-cancel">Close</button>
           <button id="exp-start" class="primary">Start Export</button>
         </div>
       </div>
@@ -128,7 +128,13 @@ export class ExportModal {
     this.closeBtn = this.backdrop.querySelector("#exp-close")!;
 
     this.closeBtn.addEventListener("click", () => this.close());
-    this.cancelBtn.addEventListener("click", () => this.abortController?.abort());
+    this.cancelBtn.addEventListener("click", () => {
+      if (this.exporting) {
+        this.abortController?.abort();
+      } else {
+        this.close();
+      }
+    });
     this.startBtn.addEventListener("click", () => void this.runExport());
     this.resSelect.addEventListener("change", () => void this.refreshCodecNote());
     this.fpsSelect.addEventListener("change", () => void this.refreshCodecNote());
@@ -144,6 +150,8 @@ export class ExportModal {
     }
     this.progressBar.value = 0;
     this.progressText.textContent = "Ready";
+    this.cancelBtn.textContent = "Close";
+    this.cancelBtn.disabled = false;
     this.backdrop.classList.add("visible");
     void this.refreshCodecNote();
   }
@@ -157,9 +165,9 @@ export class ExportModal {
     const res = this.resSelect.value as ExportResolution;
     const fps = Number(this.fpsSelect.value) || 30;
     const { width, height } = resolutionToSize(res);
-    const codec = await detectWebCodecsH264Codec(width, height, fps);
-    if (codec) {
-      this.codecNote.textContent = `WebCodecs H.264 ready (${codec}, ${width}×${height} @ ${fps} fps).`;
+    const working = await detectWebCodecsH264Codec(width, height, fps, false);
+    if (working) {
+      this.codecNote.textContent = `WebCodecs H.264 candidate (${working.label}, ${width}×${height} @ ${fps} fps; verified before encode).`;
       this.codecNote.style.color = "#86efac";
     } else {
       this.codecNote.textContent =
@@ -188,6 +196,7 @@ export class ExportModal {
     this.abortController = new AbortController();
     this.startBtn.disabled = true;
     this.closeBtn.disabled = true;
+    this.cancelBtn.textContent = "Cancel";
     this.cancelBtn.disabled = false;
     this.progressBar.value = 0;
 
@@ -233,7 +242,8 @@ export class ExportModal {
       this.abortController = null;
       this.startBtn.disabled = false;
       this.closeBtn.disabled = false;
-      this.cancelBtn.disabled = true;
+      this.cancelBtn.textContent = "Close";
+      this.cancelBtn.disabled = false;
     }
   }
 }

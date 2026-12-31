@@ -31,44 +31,144 @@ export interface MovieExportOptions {
   onProgress: (p: ExportProgress) => void;
 }
 
-const AVC_CANDIDATES = ["avc1.4d002a", "avc1.42001f"] as const;
+// Ordered OpenH264 / Baseline-friendly profiles first for maximum Firefox Linux compatibility.
+const AVC_CANDIDATES = [
+  "avc1.42001f",
+  "avc1.42e01f",
+  "avc1.4d001f",
+  "avc1.4d002a",
+  "avc1.640028",
+] as const;
+
+const HW_ACCEL_CANDIDATES: readonly HardwareAcceleration[] = ["no-preference", "prefer-software"];
+
+export interface WorkingH264Result {
+  config: VideoEncoderConfig;
+  label: string;
+}
+
+async function preflightH264Config(
+  cfg: VideoEncoderConfig,
+  dummyCanvas: HTMLCanvasElement,
+  frameDurationUs: number
+): Promise<boolean> {
+  let err: Error | null = null;
+  let emitted = 0;
+  let enc: VideoEncoder | null = null;
+  try {
+    enc = new VideoEncoder({
+      output: () => {
+        emitted += 1;
+      },
+      error: (e) => {
+        err = e instanceof Error ? e : new Error(String(e));
+      },
+    });
+    enc.configure(cfg);
+    // Yield once so asynchronous configure failures (Firefox OpenH264/FFmpeg) surface.
+    await new Promise((r) => window.setTimeout(r, 0));
+    if (err || enc.state !== "configured") {
+      return false;
+    }
+
+    const dummyFrame = new VideoFrame(dummyCanvas, {
+      timestamp: 0,
+      duration: frameDurationUs,
+    });
+    try {
+      enc.encode(dummyFrame, { keyFrame: true });
+    } finally {
+      dummyFrame.close();
+    }
+
+    await enc.flush();
+    return !err && emitted > 0;
+  } catch {
+    return false;
+  } finally {
+    try {
+      if (enc && enc.state !== "closed") enc.close();
+    } catch {
+      // ignore close errors during probe cleanup
+    }
+  }
+}
 
 export async function detectWebCodecsH264Codec(
   width: number,
   height: number,
-  fps: number
-): Promise<string | null> {
+  fps: number,
+  runPreflight = false
+): Promise<WorkingH264Result | null> {
   if (typeof VideoEncoder === "undefined" || typeof VideoFrame === "undefined") {
     return null;
   }
   const bitrate = width >= 1920 ? 10_000_000 : 5_000_000;
-  for (const codec of AVC_CANDIDATES) {
-    try {
-      const support = await VideoEncoder.isConfigSupported({
-        codec,
-        width,
-        height,
-        bitrate,
-        framerate: fps,
-      });
-      if (support.supported) return codec;
-    } catch {
-      // Try next candidate profile.
+  const frameDurationUs = Math.round(1_000_000 / Math.max(1, fps));
+  let dummyCanvas: HTMLCanvasElement | null = null;
+
+  try {
+    for (const hardwareAcceleration of HW_ACCEL_CANDIDATES) {
+      for (const codec of AVC_CANDIDATES) {
+        const candidate: VideoEncoderConfig = {
+          codec,
+          width,
+          height,
+          bitrate,
+          framerate: fps,
+          hardwareAcceleration,
+          avc: { format: "avc" },
+        };
+        let support: VideoEncoderSupport;
+        try {
+          support = await VideoEncoder.isConfigSupported(candidate);
+        } catch {
+          continue;
+        }
+        if (!support.supported) continue;
+
+        const resolvedConfig: VideoEncoderConfig = {
+          ...(support.config ?? candidate),
+          avc: { format: "avc" },
+        };
+
+        if (runPreflight) {
+          if (!dummyCanvas) {
+            dummyCanvas = document.createElement("canvas");
+            dummyCanvas.width = width;
+            dummyCanvas.height = height;
+            const ctx = dummyCanvas.getContext("2d");
+            if (ctx) {
+              ctx.fillStyle = "#000";
+              ctx.fillRect(0, 0, width, height);
+            }
+          }
+          const ok = await preflightH264Config(resolvedConfig, dummyCanvas, frameDurationUs);
+          if (!ok) continue;
+        }
+
+        const hwTag = hardwareAcceleration === "prefer-software" ? ", sw" : "";
+        return { config: resolvedConfig, label: `${resolvedConfig.codec}${hwTag}` };
+      }
+    }
+    return null;
+  } finally {
+    if (dummyCanvas) {
+      dummyCanvas.width = 0;
+      dummyCanvas.height = 0;
     }
   }
-  return null;
 }
 
 export async function exportMovieMp4(opts: MovieExportOptions): Promise<Blob | null> {
   const { width, height } = resolutionToSize(opts.resolution);
   const fps = Math.max(1, Math.min(60, Math.round(opts.fps)));
   const totalFrames = Math.max(1, Math.round(fps * opts.durationSec));
-  const bitrate = width >= 1920 ? 10_000_000 : 5_000_000;
 
-  const codec = await detectWebCodecsH264Codec(width, height, fps);
-  if (!codec) {
+  const working = await detectWebCodecsH264Codec(width, height, fps, true);
+  if (!working) {
     throw new Error(
-      "WebCodecs H.264 (avc1.4d002a / avc1.42001f) is unavailable in this browser. Switch to Lossless PNG ZIP export."
+      `No working WebCodecs H.264 encoder found for ${width}×${height} @ ${fps} fps (tried ${AVC_CANDIDATES.join(", ")} across default & software). Please switch to Lossless PNG Sequence (.zip).`
     );
   }
 
@@ -87,14 +187,14 @@ export async function exportMovieMp4(opts: MovieExportOptions): Promise<Blob | n
     },
   });
 
-  encoder.configure({
-    codec,
-    width,
-    height,
-    bitrate,
-    framerate: fps,
-    avc: { format: "avc" },
-  });
+  encoder.configure(working.config);
+  await new Promise((r) => window.setTimeout(r, 0));
+  if (encodeError) throw encodeError;
+  if (encoder.state !== "configured") {
+    throw new Error(
+      `WebCodecs H.264 encoder (${working.label}) entered state "${encoder.state}" after configure(). Switch to Lossless PNG Sequence (.zip).`
+    );
+  }
 
   const compositeCanvas = document.createElement("canvas");
   compositeCanvas.width = width;
@@ -149,7 +249,15 @@ export async function exportMovieMp4(opts: MovieExportOptions): Promise<Blob | n
           encoder.close();
           return null;
         }
+        if (encodeError) throw encodeError;
         await new Promise((r) => window.setTimeout(r, 8));
+      }
+
+      if (encodeError) throw encodeError;
+      if (encoder.state !== "configured") {
+        throw new Error(
+          `VideoEncoder (${working.label}) is no longer configured (state: "${encoder.state}"). Switch to Lossless PNG Sequence (.zip).`
+        );
       }
 
       const frame = new VideoFrame(compositeCanvas, {
@@ -170,7 +278,7 @@ export async function exportMovieMp4(opts: MovieExportOptions): Promise<Blob | n
         totalFrames,
         elapsedMs,
         etaMs,
-        stage: `Encoding MP4 (${codec})`,
+        stage: `Encoding MP4 (${working.label})`,
       });
     }
 
@@ -181,7 +289,8 @@ export async function exportMovieMp4(opts: MovieExportOptions): Promise<Blob | n
     return new Blob([target.buffer], { type: "video/mp4" });
   } catch (err) {
     try {
-      if (encoder.state !== "closed") encoder.close();
+      // Cast because TS control-flow narrowing assumes encoder.state cannot change asynchronously.
+      if ((encoder.state as CodecState) !== "closed") encoder.close();
     } catch {
       // ignore close error on abort/failure
     }
