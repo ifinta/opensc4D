@@ -1,4 +1,5 @@
-import { ArrayBufferTarget, Muxer } from "mp4-muxer";
+import { ArrayBufferTarget as Mp4ArrayBufferTarget, Muxer as Mp4Muxer } from "mp4-muxer";
+import { ArrayBufferTarget as WebmArrayBufferTarget, Muxer as WebmMuxer } from "webm-muxer";
 import type { Viewport3D } from "../viewer/Viewport3D";
 import type { EvalResult, Opensc4dWorkerClient } from "../worker/client";
 import {
@@ -40,14 +41,23 @@ const AVC_CANDIDATES = [
   "avc1.640028",
 ] as const;
 
+const WEBM_CANDIDATES = [
+  { codec: "vp09.00.10.08", muxerCodec: "V_VP9" },
+  { codec: "vp8", muxerCodec: "V_VP8" },
+] as const;
+
 const HW_ACCEL_CANDIDATES: readonly HardwareAcceleration[] = ["no-preference", "prefer-software"];
 
-export interface WorkingH264Result {
+export interface WorkingCodecResult {
   config: VideoEncoderConfig;
   label: string;
+  container: "mp4" | "webm";
+  muxerCodec: "avc" | "V_VP9" | "V_VP8";
 }
 
-async function preflightH264Config(
+export type WorkingH264Result = WorkingCodecResult;
+
+async function preflightVideoConfig(
   cfg: VideoEncoderConfig,
   dummyCanvas: HTMLCanvasElement,
   frameDurationUs: number
@@ -94,12 +104,24 @@ async function preflightH264Config(
   }
 }
 
+function makeDummyCanvas(width: number, height: number): HTMLCanvasElement {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, width, height);
+  }
+  return canvas;
+}
+
 export async function detectWebCodecsH264Codec(
   width: number,
   height: number,
   fps: number,
   runPreflight = false
-): Promise<WorkingH264Result | null> {
+): Promise<WorkingCodecResult | null> {
   if (typeof VideoEncoder === "undefined" || typeof VideoFrame === "undefined") {
     return null;
   }
@@ -133,22 +155,18 @@ export async function detectWebCodecsH264Codec(
         };
 
         if (runPreflight) {
-          if (!dummyCanvas) {
-            dummyCanvas = document.createElement("canvas");
-            dummyCanvas.width = width;
-            dummyCanvas.height = height;
-            const ctx = dummyCanvas.getContext("2d");
-            if (ctx) {
-              ctx.fillStyle = "#000";
-              ctx.fillRect(0, 0, width, height);
-            }
-          }
-          const ok = await preflightH264Config(resolvedConfig, dummyCanvas, frameDurationUs);
+          if (!dummyCanvas) dummyCanvas = makeDummyCanvas(width, height);
+          const ok = await preflightVideoConfig(resolvedConfig, dummyCanvas, frameDurationUs);
           if (!ok) continue;
         }
 
         const hwTag = hardwareAcceleration === "prefer-software" ? ", sw" : "";
-        return { config: resolvedConfig, label: `${resolvedConfig.codec}${hwTag}` };
+        return {
+          config: resolvedConfig,
+          label: `${resolvedConfig.codec}${hwTag}`,
+          container: "mp4",
+          muxerCodec: "avc",
+        };
       }
     }
     return null;
@@ -160,28 +178,80 @@ export async function detectWebCodecsH264Codec(
   }
 }
 
-export async function exportMovieMp4(opts: MovieExportOptions): Promise<Blob | null> {
+export async function detectWebCodecsWebmCodec(
+  width: number,
+  height: number,
+  fps: number,
+  runPreflight = false
+): Promise<WorkingCodecResult | null> {
+  if (typeof VideoEncoder === "undefined" || typeof VideoFrame === "undefined") {
+    return null;
+  }
+  const bitrate = width >= 1920 ? 10_000_000 : 5_000_000;
+  const frameDurationUs = Math.round(1_000_000 / Math.max(1, fps));
+  let dummyCanvas: HTMLCanvasElement | null = null;
+
+  try {
+    for (const hardwareAcceleration of HW_ACCEL_CANDIDATES) {
+      for (const entry of WEBM_CANDIDATES) {
+        const candidate: VideoEncoderConfig = {
+          codec: entry.codec,
+          width,
+          height,
+          bitrate,
+          framerate: fps,
+          hardwareAcceleration,
+        };
+        let support: VideoEncoderSupport;
+        try {
+          support = await VideoEncoder.isConfigSupported(candidate);
+        } catch {
+          continue;
+        }
+        if (!support.supported) continue;
+
+        const resolvedConfig: VideoEncoderConfig = {
+          ...(support.config ?? candidate),
+        };
+
+        if (runPreflight) {
+          if (!dummyCanvas) dummyCanvas = makeDummyCanvas(width, height);
+          const ok = await preflightVideoConfig(resolvedConfig, dummyCanvas, frameDurationUs);
+          if (!ok) continue;
+        }
+
+        const hwTag = hardwareAcceleration === "prefer-software" ? ", sw" : "";
+        return {
+          config: resolvedConfig,
+          label: `${resolvedConfig.codec}${hwTag}`,
+          container: "webm",
+          muxerCodec: entry.muxerCodec,
+        };
+      }
+    }
+    return null;
+  } finally {
+    if (dummyCanvas) {
+      dummyCanvas.width = 0;
+      dummyCanvas.height = 0;
+    }
+  }
+}
+
+async function runDeterministicVideoEncode(
+  opts: MovieExportOptions,
+  working: WorkingCodecResult,
+  stagePrefix: string,
+  addVideoChunk: (chunk: EncodedVideoChunk, meta?: EncodedVideoChunkMetadata) => void,
+  finalizeContainer: () => Blob
+): Promise<Blob | null> {
   const { width, height } = resolutionToSize(opts.resolution);
   const fps = Math.max(1, Math.min(60, Math.round(opts.fps)));
   const totalFrames = Math.max(1, Math.round(fps * opts.durationSec));
 
-  const working = await detectWebCodecsH264Codec(width, height, fps, true);
-  if (!working) {
-    throw new Error(
-      `No working WebCodecs H.264 encoder found for ${width}×${height} @ ${fps} fps (tried ${AVC_CANDIDATES.join(", ")} across default & software). Please switch to Lossless PNG Sequence (.zip).`
-    );
-  }
-
-  const target = new ArrayBufferTarget();
-  const muxer = new Muxer({
-    target,
-    video: { codec: "avc", width, height },
-    fastStart: "in-memory",
-  });
-
   let encodeError: Error | null = null;
   const encoder = new VideoEncoder({
-    output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+    output: (chunk, meta) => addVideoChunk(chunk, meta),
     error: (err) => {
       encodeError = err instanceof Error ? err : new Error(String(err));
     },
@@ -192,7 +262,7 @@ export async function exportMovieMp4(opts: MovieExportOptions): Promise<Blob | n
   if (encodeError) throw encodeError;
   if (encoder.state !== "configured") {
     throw new Error(
-      `WebCodecs H.264 encoder (${working.label}) entered state "${encoder.state}" after configure(). Switch to Lossless PNG Sequence (.zip).`
+      `WebCodecs encoder (${working.label}) entered state "${encoder.state}" after configure(). Switch to another format or Lossless PNG Sequence (.zip).`
     );
   }
 
@@ -256,7 +326,7 @@ export async function exportMovieMp4(opts: MovieExportOptions): Promise<Blob | n
       if (encodeError) throw encodeError;
       if (encoder.state !== "configured") {
         throw new Error(
-          `VideoEncoder (${working.label}) is no longer configured (state: "${encoder.state}"). Switch to Lossless PNG Sequence (.zip).`
+          `VideoEncoder (${working.label}) is no longer configured (state: "${encoder.state}"). Switch to another format or Lossless PNG Sequence (.zip).`
         );
       }
 
@@ -278,15 +348,14 @@ export async function exportMovieMp4(opts: MovieExportOptions): Promise<Blob | n
         totalFrames,
         elapsedMs,
         etaMs,
-        stage: `Encoding MP4 (${working.label})`,
+        stage: `${stagePrefix} (${working.label})`,
       });
     }
 
     await encoder.flush();
     if (encodeError) throw encodeError;
     encoder.close();
-    muxer.finalize();
-    return new Blob([target.buffer], { type: "video/mp4" });
+    return finalizeContainer();
   } catch (err) {
     try {
       // Cast because TS control-flow narrowing assumes encoder.state cannot change asynchronously.
@@ -296,4 +365,63 @@ export async function exportMovieMp4(opts: MovieExportOptions): Promise<Blob | n
     }
     throw err;
   }
+}
+
+export async function exportMovieMp4(opts: MovieExportOptions): Promise<Blob | null> {
+  const { width, height } = resolutionToSize(opts.resolution);
+  const fps = Math.max(1, Math.min(60, Math.round(opts.fps)));
+
+  const working = await detectWebCodecsH264Codec(width, height, fps, true);
+  if (!working) {
+    throw new Error(
+      `No working WebCodecs H.264 encoder found for ${width}×${height} @ ${fps} fps (tried ${AVC_CANDIDATES.join(", ")} across default & software). Try WebM (VP9/VP8) or Lossless PNG Sequence (.zip).`
+    );
+  }
+
+  const target = new Mp4ArrayBufferTarget();
+  const muxer = new Mp4Muxer({
+    target,
+    video: { codec: "avc", width, height },
+    fastStart: "in-memory",
+  });
+
+  return runDeterministicVideoEncode(
+    opts,
+    working,
+    "Encoding MP4",
+    (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+    () => {
+      muxer.finalize();
+      return new Blob([target.buffer], { type: "video/mp4" });
+    }
+  );
+}
+
+export async function exportMovieWebm(opts: MovieExportOptions): Promise<Blob | null> {
+  const { width, height } = resolutionToSize(opts.resolution);
+  const fps = Math.max(1, Math.min(60, Math.round(opts.fps)));
+
+  const working = await detectWebCodecsWebmCodec(width, height, fps, true);
+  if (!working) {
+    throw new Error(
+      `No working WebCodecs VP9/VP8 encoder found for ${width}×${height} @ ${fps} fps (tried ${WEBM_CANDIDATES.map((c) => c.codec).join(", ")} across default & software). Please switch to Lossless PNG Sequence (.zip).`
+    );
+  }
+
+  const target = new WebmArrayBufferTarget();
+  const muxer = new WebmMuxer({
+    target,
+    video: { codec: working.muxerCodec, width, height, frameRate: fps },
+  });
+
+  return runDeterministicVideoEncode(
+    opts,
+    working,
+    "Encoding WebM",
+    (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+    () => {
+      muxer.finalize();
+      return new Blob([target.buffer], { type: "video/webm" });
+    }
+  );
 }

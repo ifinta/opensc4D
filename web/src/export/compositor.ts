@@ -3,7 +3,7 @@ import { formatHyperplaneEquation, type HyperplaneSpec, type V3State } from "../
 
 export type ExportLayoutMode = "v1" | "v1_v2" | "all";
 export type ExportResolution = "720p" | "1080p";
-export type ExportFormat = "mp4" | "zip";
+export type ExportFormat = "mp4" | "webm" | "zip";
 
 export interface CompositeFrameInput {
   targetCanvas: HTMLCanvasElement;

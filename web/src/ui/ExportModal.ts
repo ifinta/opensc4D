@@ -5,7 +5,12 @@ import {
   type ExportLayoutMode,
   type ExportResolution,
 } from "../export/compositor";
-import { detectWebCodecsH264Codec, exportMovieMp4 } from "../export/movieExporter";
+import {
+  detectWebCodecsH264Codec,
+  detectWebCodecsWebmCodec,
+  exportMovieMp4,
+  exportMovieWebm,
+} from "../export/movieExporter";
 import { exportPngZip } from "../export/zipExporter";
 import type { Viewport3D } from "../viewer/Viewport3D";
 import type { EvalResult, Opensc4dWorkerClient } from "../worker/client";
@@ -47,6 +52,8 @@ export class ExportModal {
   private deps: ExportModalDeps;
   private abortController: AbortController | null = null;
   private exporting = false;
+  private autoSelectFormat = true;
+  private probeToken = 0;
 
   constructor(deps: ExportModalDeps) {
     this.deps = deps;
@@ -94,6 +101,7 @@ export class ExportModal {
               <span>Output Format</span>
               <select id="exp-format">
                 <option value="mp4">MP4 (WebCodecs H.264)</option>
+                <option value="webm">WebM (WebCodecs VP9/VP8)</option>
                 <option value="zip">Lossless PNG Sequence (.zip)</option>
               </select>
             </label>
@@ -102,7 +110,7 @@ export class ExportModal {
             <input id="exp-hud" type="checkbox" checked />
             <span>Overlay parameter HUD ($t, H₁, H₂, V3, entryBranch → exitBranch)</span>
           </label>
-          <div id="exp-codec-note" class="modal-note">Checking WebCodecs H.264 support…</div>
+          <div id="exp-codec-note" class="modal-note">Checking WebCodecs H.264 / VP9 / VP8 support…</div>
           <progress id="exp-progress" value="0" max="100"></progress>
           <div id="exp-progress-text" class="modal-note mono">Idle</div>
         </div>
@@ -136,8 +144,11 @@ export class ExportModal {
       }
     });
     this.startBtn.addEventListener("click", () => void this.runExport());
-    this.resSelect.addEventListener("change", () => void this.refreshCodecNote());
-    this.fpsSelect.addEventListener("change", () => void this.refreshCodecNote());
+    this.formatSelect.addEventListener("change", () => {
+      this.autoSelectFormat = false;
+    });
+    this.resSelect.addEventListener("change", () => void this.refreshCodecNote(false));
+    this.fpsSelect.addEventListener("change", () => void this.refreshCodecNote(false));
   }
 
   open(): void {
@@ -152,8 +163,9 @@ export class ExportModal {
     this.progressText.textContent = "Ready";
     this.cancelBtn.textContent = "Close";
     this.cancelBtn.disabled = false;
+    this.autoSelectFormat = true;
     this.backdrop.classList.add("visible");
-    void this.refreshCodecNote();
+    void this.refreshCodecNote(true);
   }
 
   close(): void {
@@ -161,17 +173,37 @@ export class ExportModal {
     this.backdrop.classList.remove("visible");
   }
 
-  private async refreshCodecNote(): Promise<void> {
+  private async refreshCodecNote(forceAutoSelect: boolean): Promise<void> {
+    const token = ++this.probeToken;
     const res = this.resSelect.value as ExportResolution;
     const fps = Number(this.fpsSelect.value) || 30;
     const { width, height } = resolutionToSize(res);
-    const working = await detectWebCodecsH264Codec(width, height, fps, false);
-    if (working) {
-      this.codecNote.textContent = `WebCodecs H.264 candidate (${working.label}, ${width}×${height} @ ${fps} fps; verified before encode).`;
+
+    this.codecNote.textContent = `Probing WebCodecs encoders (${width}×${height} @ ${fps} fps)…`;
+    this.codecNote.style.color = "";
+
+    const mp4 = await detectWebCodecsH264Codec(width, height, fps, true);
+    if (token !== this.probeToken) return;
+    const webm = await detectWebCodecsWebmCodec(width, height, fps, true);
+    if (token !== this.probeToken) return;
+
+    if (mp4) {
+      this.codecNote.textContent = webm
+        ? `Ready: MP4 (${mp4.label}) & WebM (${webm.label}) passed pre-flight (${width}×${height} @ ${fps} fps).`
+        : `Ready: MP4 (${mp4.label}) passed pre-flight (${width}×${height} @ ${fps} fps).`;
       this.codecNote.style.color = "#86efac";
+      if (forceAutoSelect || this.autoSelectFormat) {
+        this.formatSelect.value = "mp4";
+      }
+    } else if (webm) {
+      this.codecNote.textContent = `H.264 unavailable — WebM (${webm.label}) passed pre-flight (${width}×${height} @ ${fps} fps).`;
+      this.codecNote.style.color = "#86efac";
+      if (forceAutoSelect || this.autoSelectFormat || this.formatSelect.value === "mp4") {
+        this.formatSelect.value = "webm";
+      }
     } else {
       this.codecNote.textContent =
-        "WebCodecs H.264 unavailable in this browser — auto-selecting Lossless PNG ZIP.";
+        "No working WebCodecs H.264 or VP9/VP8 encoder — auto-selecting Lossless PNG ZIP.";
       this.codecNote.style.color = "#fde68a";
       this.formatSelect.value = "zip";
     }
@@ -222,13 +254,18 @@ export class ExportModal {
       const slug = this.deps.getSampleSlug();
       const { width, height } = resolutionToSize(resolution);
 
-      const blob = format === "mp4" ? await exportMovieMp4(opts) : await exportPngZip(opts);
+      const blob =
+        format === "mp4"
+          ? await exportMovieMp4(opts)
+          : format === "webm"
+            ? await exportMovieWebm(opts)
+            : await exportPngZip(opts);
       if (!blob) {
         this.progressText.textContent = "Export cancelled.";
         return;
       }
 
-      const ext = format === "mp4" ? "mp4" : "zip";
+      const ext = format;
       const filename = `${slug}_${layout}_${width}x${height}_${fps}fps.${ext}`;
       triggerDownload(blob, filename);
       const mb = (blob.size / (1024 * 1024)).toFixed(2);
