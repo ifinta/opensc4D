@@ -210,20 +210,21 @@ GeometryEvaluator::ResultObject GeometryEvaluator::applyToChildren3D(const Abstr
     break;
   }
   }
+  return ResultObject::mutableResult(std::shared_ptr<Geometry>(PolySet::createEmpty()));
 }
 
 GeometryEvaluator::ResultObject GeometryEvaluator::applyHull3D(const Geometry::Geometries& children)
 {
-#if ENABLE_MANIFOLD
+#ifdef ENABLE_MANIFOLD
   if (RenderSettings::inst()->backend3D == RenderBackend3D::ManifoldBackend) {
     return ResultObject::mutableResult(
       ManifoldUtils::applyOperator3DManifold(children, OpenSCADOperator::HULL));
   }
 #endif  // ENABLE_MANIFOLD
-#if ENABLE_CGAL
+#ifdef ENABLE_CGAL
   return ResultObject::mutableResult(std::shared_ptr<Geometry>(CGALUtils::applyHull3D(children)));
 #else
-  return ResultObject::mutableResult(PolySet::createEmpty());
+  return ResultObject::mutableResult(std::shared_ptr<Geometry>(PolySet::createEmpty()));
 #endif
 }
 
@@ -349,11 +350,14 @@ void GeometryEvaluator::smartCacheInsert(const AbstractNode& node,
 {
   const std::string& key = this->tree.getIdString(node);
 
+#ifdef ENABLE_CGAL
   if (CGALCache::acceptsGeometry(geom)) {
     if (!CGALCache::instance()->contains(key)) {
       CGALCache::instance()->insert(key, geom);
     }
-  } else if (!GeometryCache::instance()->contains(key)) {
+  } else
+#endif
+  if (!GeometryCache::instance()->contains(key)) {
     // FIXME: Sanity-check Polygon2d as well?
     // if (const auto ps = std::dynamic_pointer_cast<const PolySet>(geom)) {
     //   assert(!ps->hasDegeneratePolygons());
@@ -369,7 +373,11 @@ void GeometryEvaluator::smartCacheInsert(const AbstractNode& node,
 bool GeometryEvaluator::isSmartCached(const AbstractNode& node)
 {
   const std::string& key = this->tree.getIdString(node);
+#ifdef ENABLE_CGAL
   return GeometryCache::instance()->contains(key) || CGALCache::instance()->contains(key);
+#else
+  return GeometryCache::instance()->contains(key);
+#endif
 }
 
 std::shared_ptr<const Geometry> GeometryEvaluator::smartCacheGet(const AbstractNode& node,
@@ -377,8 +385,12 @@ std::shared_ptr<const Geometry> GeometryEvaluator::smartCacheGet(const AbstractN
 {
   const std::string& key = this->tree.getIdString(node);
   const bool hasgeom = GeometryCache::instance()->contains(key);
+#ifdef ENABLE_CGAL
   const bool hascgal = CGALCache::instance()->contains(key);
   if (hascgal && (preferNef || !hasgeom)) return CGALCache::instance()->get(key);
+#else
+  (void)preferNef;
+#endif
   if (hasgeom) return GeometryCache::instance()->get(key);
   return {};
 }

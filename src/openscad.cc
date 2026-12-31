@@ -130,6 +130,7 @@
 #include "geometry/four/PlaneCut4.h"
 #include "geometry/four/SliceEvaluator.h"
 #include "geometry/four/linalg4.h"
+#ifndef NULLGL
 #include "glview/PolySetRenderer.h"
 #include "glview/preview/CSGTreeNormalizer.h"
 #include "glview/preview/ThrownTogetherRenderer.h"
@@ -141,6 +142,7 @@
 #include <opencsg.h>
 
 #include "glview/preview/OpenCSGRenderer.h"
+#endif
 #endif
 #endif
 

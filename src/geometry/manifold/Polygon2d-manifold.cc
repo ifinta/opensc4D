@@ -2,7 +2,7 @@
 #include "geometry/Polygon2d.h"
 #include "utils/printutils.h"
 
-#ifndef ENABLE_CGAL
+#if !defined(ENABLE_CGAL) && !defined(ENABLE_MANIFOLD)
 /*!
    Triangulates this polygon2d and returns a 2D-in-3D PolySet.
  */

@@ -1206,6 +1206,7 @@ if(ENABLE_4D)
   src/geometry/four/SliceEvaluator.cc
   src/geometry/four/Slicer4.cc
   src/geometry/four/linalg4.cc
+  src/wasm/opensc4d_wasm_api.cc
 )
 endif()
 
@@ -1667,6 +1668,7 @@ file(GLOB_RECURSE TEST_SOURCES
   "src/geometry/*_test.cc"
   "src/io/*_test.cc"
   "src/libsvg/*_test.cc"
+  "src/wasm/*_test.cc"
 )
 file(GLOB_RECURSE GUI_TEST_SOURCES
   "src/gui/*_test.cc"

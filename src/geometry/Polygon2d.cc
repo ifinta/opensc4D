@@ -177,7 +177,13 @@ std::unique_ptr<PolySet> Polygon2d::tessellate() const
 #if defined(ENABLE_MANIFOLD) && defined(USE_MANIFOLD_TRIANGULATOR)
   if (RenderSettings::inst()->backend3D == RenderBackend3D::ManifoldBackend) {
     return ManifoldUtils::createTriangulatedPolySetFromPolygon2d(*this);
-  } else
+  }
 #endif
-    return CGALUtils::createTriangulatedPolySetFromPolygon2d(*this);
+#ifdef ENABLE_CGAL
+  return CGALUtils::createTriangulatedPolySetFromPolygon2d(*this);
+#elif defined(ENABLE_MANIFOLD)
+  return ManifoldUtils::createTriangulatedPolySetFromPolygon2d(*this);
+#else
+  return PolySet::createEmpty();
+#endif
 }
