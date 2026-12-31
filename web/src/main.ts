@@ -1,5 +1,5 @@
 import "./styles.css";
-import { BUILTIN_SAMPLES } from "./samples";
+import { BUILTIN_SAMPLES, type ScadSample } from "./samples";
 import { ExportModal } from "./ui/ExportModal";
 import { HyperplaneDrawer } from "./ui/HyperplaneDrawer";
 import { Viewport2D } from "./viewer/Viewport2D";
@@ -135,13 +135,34 @@ const inpSteps = document.getElementById("inp-steps") as HTMLInputElement;
 const editorPane = document.getElementById("editor-pane") as HTMLElement;
 const drawerPane = document.getElementById("drawer-pane") as HTMLElement;
 
+function findSampleFromQuery(raw: string | null): ScadSample | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const lower = trimmed.toLowerCase();
+  const stem = lower.endsWith(".scad") ? lower.slice(0, -5) : lower;
+  return BUILTIN_SAMPLES.find(
+    (s) =>
+      s.filename === trimmed ||
+      s.id === trimmed ||
+      s.filename.toLowerCase() === lower ||
+      s.id.toLowerCase() === stem ||
+      s.filename.toLowerCase().replace(/\.scad$/, "") === stem
+  );
+}
+
 for (const s of BUILTIN_SAMPLES) {
   const opt = document.createElement("option");
   opt.value = s.id;
   opt.textContent = s.label;
   sampleSelect.appendChild(opt);
 }
-codeEditor.value = BUILTIN_SAMPLES[0].source;
+const initialSample =
+  findSampleFromQuery(new URLSearchParams(window.location.search).get("sample")) ??
+  BUILTIN_SAMPLES[0];
+sampleSelect.value = initialSample.id;
+activeFilename.textContent = initialSample.filename;
+codeEditor.value = initialSample.source;
 
 let currentT = 0;
 let autoFitNext = true;
@@ -428,6 +449,9 @@ sampleSelect.addEventListener("change", () => {
   resetAutoWait();
   activeFilename.textContent = sample.filename;
   codeEditor.value = sample.source;
+  const nextUrl = new URL(window.location.href);
+  nextUrl.searchParams.set("sample", sample.id);
+  window.history.replaceState(null, "", nextUrl.toString());
   autoFitNext = true;
   setTime(0, true);
 });

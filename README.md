@@ -1,6 +1,18 @@
 > [!NOTE]
 > **Looking for the original 3D OpenSCAD project?** This branch (`opensc4d`) extends OpenSCAD into four-dimensional Euclidean space. For the complete documentation, releases, and history of the original 3D project, visit the upstream [OpenSCAD repository](https://github.com/openscad/openscad). The original upstream README is preserved in full [below](#what-is-openscad).
 
+> [!TIP]
+> ### Live Browser App (Zero-Install WebAssembly)
+>
+> **[Launch opensc4D — Saturn Gateway Journey (`$t`) →](https://ifinta.github.io/opensc4D/?sample=saturn_gateway_journey)**
+> *(Or open the default workspace at [ifinta.github.io/opensc4D](https://ifinta.github.io/opensc4D/) and pass `?sample=<name>` to deep-link any built-in `.scad` example.)*
+>
+> - **3 synchronized views:** Side-by-side `V1` ($H_1$) and `V2` ($H_2$) 3D hyperplane slices above the exact `V3` ($P = H_1 \cap H_2$) 2D intersection canvas.
+> - **Interactive hyperplane controls:** Live `H₁` / `H₂` / `V₃` sliders with `−`/`+` fine-step buttons, axis presets, and kinematic `entryBranch → exitBranch` portal unfolding.
+> - **`$t` 4D animation transport:** Sequential `Play`/pause loop with adaptive inter-frame wait and single-frame stepping across dynamic `$h1_n`, `$h2_n`, and `$vpt`/`$vpr`/`$vpd` overrides.
+> - **Deterministic client-side movie export:** Frame-accurate **MP4 (WebCodecs H.264)**, **WebM (WebCodecs VP9/VP8)**, and **Lossless PNG Sequence (.zip)** exports with selectable `V1`, `V1+V2`, or `All 3 Views + HUD` layouts.
+> - **Offline PWA support:** Runs locally in a single-threaded Web Worker with no backend, no install, and cached offline startup.
+
 # opensc4D
 
 **Scriptable solid modeling in 4D Euclidean space $(x, y, z, w)$ — built on OpenSCAD, viewed like an engineer.**
