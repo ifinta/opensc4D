@@ -89,7 +89,7 @@ cmake_dependent_option(ENABLE_QTDBUS "Enable DBus input driver for Qt." ON "NOT 
 set(ENABLE_GAMEPAD "AUTO" CACHE STRING "Enable Qt5Gamepad input driver")
 set_property(CACHE ENABLE_GAMEPAD PROPERTY STRINGS "AUTO" "ON" "OFF")
 set(WASM_BUILD_TYPE "web" CACHE STRING
-  "WebAssembly build type. Support web (builds an OpenSCAD module), node (standalone .js executable) or node-module (ES module for node)")
+  "WebAssembly build type. Supports web (builds an OpenSCAD module), node (standalone .js executable), node-module (ES module for node), or worker-4d (single-threaded resident 4D worker module)")
 
 if (USE_QT6)
   # Minimum version required for Qt-6.8
@@ -324,9 +324,6 @@ if (CMAKE_SYSTEM_NAME STREQUAL Emscripten)
     -sABORT_ON_WASM_EXCEPTIONS
     -sALLOW_MEMORY_GROWTH=1
     -sDISABLE_EXCEPTION_CATCHING=0
-    -sEXIT_RUNTIME=1
-    -sEXPORTED_RUNTIME_METHODS=['ENV','ERRNO_CODES','FS','PATH','callMain']
-    -sMAXIMUM_MEMORY=4GB
 
     # -g produces DWARF debug info, which is quite large and may need debugger extensions.
     # Alternatively, can pass -gsource-map -sLOAD_SOURCE_MAP but then variable debugging isn't possible
@@ -334,6 +331,9 @@ if (CMAKE_SYSTEM_NAME STREQUAL Emscripten)
   )
   if (WASM_BUILD_TYPE STREQUAL "web")
     target_link_options(OpenSCADExe PUBLIC
+      -sEXIT_RUNTIME=1
+      -sEXPORTED_RUNTIME_METHODS=['ENV','ERRNO_CODES','FS','PATH','callMain']
+      -sMAXIMUM_MEMORY=4GB
       -sENVIRONMENT=web,worker
       -sEXPORT_ES6=1
       -sEXPORT_NAME=OpenSCAD
@@ -341,6 +341,9 @@ if (CMAKE_SYSTEM_NAME STREQUAL Emscripten)
     )
   elseif (WASM_BUILD_TYPE STREQUAL "node")
     target_link_options(OpenSCADExe PUBLIC
+      -sEXIT_RUNTIME=1
+      -sEXPORTED_RUNTIME_METHODS=['ENV','ERRNO_CODES','FS','PATH','callMain']
+      -sMAXIMUM_MEMORY=4GB
       -sENVIRONMENT=node,worker
       -sNODEJS_CATCH_EXIT
       -sNODERAWFS
@@ -366,6 +369,9 @@ if (CMAKE_SYSTEM_NAME STREQUAL Emscripten)
     )
   elseif (WASM_BUILD_TYPE STREQUAL "node-module")
     target_link_options(OpenSCADExe PUBLIC
+      -sEXIT_RUNTIME=1
+      -sEXPORTED_RUNTIME_METHODS=['ENV','ERRNO_CODES','FS','PATH','callMain']
+      -sMAXIMUM_MEMORY=4GB
       -sENVIRONMENT=node,worker
       -sEXPORT_ES6=1
       -sEXPORT_NAME=OpenSCAD
@@ -378,8 +384,21 @@ if (CMAKE_SYSTEM_NAME STREQUAL Emscripten)
       # Alternatively to single-file mode, code caching could make repeated runs faster:
       # -sNODE_CODE_CACHING -sWASM_ASYNC_COMPILATION=0
     )
+  elseif (WASM_BUILD_TYPE STREQUAL "worker-4d")
+    set(ENABLE_TESTS OFF CACHE BOOL "" FORCE)
+    target_link_options(OpenSCADExe PUBLIC
+      -sENVIRONMENT=web,worker
+      -sEXIT_RUNTIME=0
+      -sINVOKE_RUN=0
+      -sMAXIMUM_MEMORY=2GB
+      -sMODULARIZE=1
+      -sEXPORT_ES6=1
+      -sEXPORT_NAME=OpenSCAD4D
+      "-sEXPORTED_FUNCTIONS=['_opensc4d_init','_opensc4d_compile','_opensc4d_slice','_opensc4d_cut_v3','_opensc4d_get_mesh_ptr','_opensc4d_get_mesh_len','_opensc4d_get_state_json_ptr','_opensc4d_get_state_json_len','_opensc4d_clear_cache','_malloc','_free']"
+      "-sEXPORTED_RUNTIME_METHODS=['ENV','FS','HEAPU8','UTF8ToString','stringToUTF8','lengthBytesUTF8']"
+    )
   else()
-    message(FATAL_ERROR "Invalid WASM_BUILD_TYPE: ${WASM_BUILD_TYPE} (allowed: node, node-module, web)")
+    message(FATAL_ERROR "Invalid WASM_BUILD_TYPE: ${WASM_BUILD_TYPE} (allowed: node, node-module, web, worker-4d)")
   endif()
 endif()
 
@@ -1686,10 +1705,12 @@ endif()
 target_sources(OpenSCADLibInternal PUBLIC ${RESOURCE_FILES})
 target_sources(OpenSCADLibInternal PRIVATE ${Sources})
 find_program(SHELL_EXE NAMES sh bash $ENV{SHELL})
-add_custom_command(TARGET OpenSCADExe POST_BUILD
-    COMMAND "${SHELL_EXE}"
-    ARGS "${CMAKE_CURRENT_LIST_DIR}/scripts/translation-make.sh" "${SUFFIX_WITH_DASH}"
-    COMMENT "Compiling language files")
+if(NOT (CMAKE_SYSTEM_NAME STREQUAL Emscripten AND WASM_BUILD_TYPE STREQUAL "worker-4d"))
+  add_custom_command(TARGET OpenSCADExe POST_BUILD
+      COMMAND "${SHELL_EXE}"
+      ARGS "${CMAKE_CURRENT_LIST_DIR}/scripts/translation-make.sh" "${SUFFIX_WITH_DASH}"
+      COMMENT "Compiling language files")
+endif()
 
 if(APPLE AND NOT APPLE_UNIX)
   set_target_properties(OpenSCADExe PROPERTIES
@@ -1778,7 +1799,19 @@ else()
 endif()
 
 if(NOT APPLE OR APPLE_UNIX)
-  set_target_properties(OpenSCADExe PROPERTIES OUTPUT_NAME openscad${SUFFIX_WITH_DASH})
+  if(CMAKE_SYSTEM_NAME STREQUAL Emscripten AND WASM_BUILD_TYPE STREQUAL "worker-4d")
+    set_target_properties(OpenSCADExe PROPERTIES OUTPUT_NAME "opensc4d_wasm")
+    add_custom_command(TARGET OpenSCADExe POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_SOURCE_DIR}/web/public/wasm"
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_BINARY_DIR}/opensc4d_wasm.js"
+        "${CMAKE_CURRENT_BINARY_DIR}/opensc4d_wasm.wasm"
+        "${CMAKE_SOURCE_DIR}/web/public/wasm"
+      COMMENT "Staging opensc4d_wasm.js and opensc4d_wasm.wasm into web/public/wasm"
+    )
+  else()
+    set_target_properties(OpenSCADExe PROPERTIES OUTPUT_NAME openscad${SUFFIX_WITH_DASH})
+  endif()
   install(TARGETS OpenSCADExe RUNTIME DESTINATION "${OPENSCAD_BINDIR}")
   if(ENABLE_PYTHON)
     install(PROGRAMS ${CMAKE_CURRENT_BINARY_DIR}/openscad-python DESTINATION "${OPENSCAD_BINDIR}")

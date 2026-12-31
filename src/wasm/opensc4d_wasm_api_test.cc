@@ -14,6 +14,8 @@
 #include <catch2/catch_all.hpp>
 #include <cstdint>
 #include <cstring>
+#include <fstream>
+#include <sstream>
 #include <string>
 
 #include "Feature.h"
@@ -183,6 +185,46 @@ TEST_CASE("opensc4d_wasm_api: init, OSC4 mesh partitioning, 3-tier cache, and V3
     opensc4d_clear_cache();
     CHECK((readHeader(0).flags & OSC4_FLAG_EMPTY) != 0);
     CHECK((readHeader(1).flags & OSC4_FLAG_EMPTY) != 0);
+  }
+
+  SECTION("Font bundle + tesseract_mvp.scad and saturn_4d_rings.scad")
+  {
+    auto loadText = [](const char *path) {
+      std::ifstream in(path);
+      REQUIRE(in.is_open());
+      std::ostringstream ss;
+      ss << in.rdbuf();
+      return ss.str();
+    };
+
+    REQUIRE(opensc4d_init("web/public/fonts") == OPENSC4D_STATUS_OK);
+
+    const std::string tess_src = loadText("examples/4D/tesseract_mvp.scad");
+    REQUIRE(opensc4d_compile(tess_src.c_str(), 0.0, 0) != OPENSC4D_STATUS_PARSE_ERROR);
+    const int tess_rc = opensc4d_slice(0, 0, 0, 1, 0.0, 1, 0, 0, 0, 0.0, 0, 0.0, 0, 1, 0, 1);
+    INFO(readJson());
+    REQUIRE(tess_rc == OPENSC4D_STATUS_OK);
+    CHECK(readHeader(0).opaqueTriCount > 0u);
+    CHECK(readHeader(1).opaqueTriCount > 0u);
+
+    const std::string sat_src = loadText("examples/4D/saturn_4d_rings.scad");
+    const int sat_rc = opensc4d_compile(sat_src.c_str(), 0.0, 1);
+    const std::string sat_json = readJson();
+    INFO(sat_json);
+    REQUIRE(sat_rc == OPENSC4D_STATUS_OK);
+    CHECK(sat_json.find("Fontconfig") == std::string::npos);
+    CHECK(sat_json.find("FONT_WARNING") == std::string::npos);
+    CHECK(readHeader(0).opaqueTriCount > 0u);
+    CHECK(readHeader(1).opaqueTriCount > 0u);
+
+    // Tier 3 cut through H2's -W "-> TITAN" bulkhead at offset = +0.23 (entryBranch = +1).
+    REQUIRE(opensc4d_cut_v3(0, 0.23, 1, 1, 0, 1) == OPENSC4D_STATUS_OK);
+    const std::string t3_json = readJson();
+    INFO(t3_json);
+    CHECK(t3_json.find("\"effectiveSource\":\"h2\"") != std::string::npos);
+    CHECK(t3_json.find("\"effectiveOffset\":-0.23") != std::string::npos);
+    CHECK(t3_json.find("\"exitBranch\":-1") != std::string::npos);
+    CHECK(t3_json.find("\"svgPathD\":\"M ") != std::string::npos);
   }
 }
 
