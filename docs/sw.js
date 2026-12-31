@@ -1,4 +1,4 @@
-const CACHE_NAME = "opensc4d-pwa-v1";
+const CACHE_NAME = "opensc4d-pwa-v2";
 
 const PRECACHE_URLS = [
   "./",
@@ -43,8 +43,42 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Cache-First strategy: serves precached shell, fonts, hashed ./assets/*, and optional
-  // ./wasm/opensc4d_wasm.{js,wasm} offline after first successful fetch.
+  // Network-First for navigations / index.html so updated builds never serve stale
+  // HTML pointing to deleted hashed JS/CSS bundles; fall back to cache when offline.
+  const isNavigation =
+    req.mode === "navigate" ||
+    url.pathname.endsWith("/") ||
+    url.pathname.endsWith("/index.html");
+
+  if (isNavigation) {
+    event.respondWith(
+      fetch(req)
+        .then((response) => {
+          if (
+            response &&
+            response.status === 200 &&
+            (response.type === "basic" || response.type === "cors")
+          ) {
+            const clone = response.clone();
+            caches
+              .open(CACHE_NAME)
+              .then((cache) => cache.put(req, clone))
+              .catch(() => undefined);
+          }
+          return response;
+        })
+        .catch(async () => {
+          return (
+            (await caches.match(req)) ||
+            (await caches.match("./index.html")) ||
+            (await caches.match("./"))
+          );
+        })
+    );
+    return;
+  }
+
+  // Cache-First strategy for immutable hashed ./assets/*, ./wasm/*, ./fonts/*, and static files.
   event.respondWith(
     caches.match(req).then((cached) => {
       if (cached) return cached;
